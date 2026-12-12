@@ -1,5 +1,6 @@
 // kairn — Kopia Backup & Restore Manager for Omarchy and Linux.
 
+#include <QCoreApplication>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QKeySequence>
@@ -18,9 +19,22 @@
 #include "theme.h"
 #include "translator.h"
 
+namespace {
+
+QString parseFlagValue(const QStringList &args, const QString &flag) {
+    for (int i = 1; i < args.size(); ++i) {
+        if (args[i].startsWith(flag + QLatin1Char('=')))
+            return args[i].mid(flag.size() + 1);
+        if (args[i] == flag && i + 1 < args.size())
+            return args[i + 1];
+    }
+    return {};
+}
+
+} // namespace
+
 int main(int argc, char *argv[]) {
     if (kairn::shouldRunHeadless(argc, argv)) {
-        qputenv("QT_QPA_PLATFORM", "offscreen");
         QCoreApplication app(argc, argv);
         app.setApplicationName(QStringLiteral("kairn"));
         app.setApplicationVersion(QStringLiteral("0.1.0"));
@@ -48,8 +62,19 @@ int main(int argc, char *argv[]) {
     Theme theme;
     kairn::ProcessBrokerClient broker;
     PortalFilePicker filePicker;
-    const bool demoMode = app.arguments().contains(QStringLiteral("--demo"));
-    Backend backend(&broker, &filePicker, demoMode);
+
+    const QStringList args = app.arguments();
+    const bool demoMode = args.contains(QStringLiteral("--demo"));
+    const QString demoState = parseFlagValue(args, QStringLiteral("--demo-state"));
+    const QString pageStr = parseFlagValue(args, QStringLiteral("--page"));
+    const int initialPage = pageStr.isEmpty() ? 0 : pageStr.toInt();
+    const QString subTabStr = parseFlagValue(args, QStringLiteral("--subtab"));
+    const int initialSubTab = subTabStr.isEmpty() ? 0 : subTabStr.toInt();
+    const QString initialDialog = parseFlagValue(args, QStringLiteral("--dialog"));
+
+    Backend backend(demoMode ? nullptr : &broker, &filePicker, demoMode,
+                    demoState.isEmpty() ? QStringLiteral("healthy") : demoState,
+                    initialPage, initialDialog, initialSubTab);
 
     QQmlApplicationEngine engine;
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);

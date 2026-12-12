@@ -65,6 +65,29 @@ QColor blend(const QColor &base, const QColor &target, qreal factor) {
                             base.blueF() + (target.blueF() - base.blueF()) * factor, 1.0);
 }
 
+double contrastRatio(const QColor &a, const QColor &b) {
+    const double la = luminance(a);
+    const double lb = luminance(b);
+    return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+QColor ensureContrast(const QColor &color, const QColor &surface, const QColor &target, double minRatio) {
+    if (contrastRatio(color, surface) >= minRatio)
+        return color;
+    if (contrastRatio(target, surface) <= contrastRatio(color, surface))
+        return color;
+    qreal lo = 0.0;
+    qreal hi = 1.0;
+    for (int i = 0; i < 16; ++i) {
+        const qreal mid = 0.5 * (lo + hi);
+        if (contrastRatio(blend(color, target, mid), surface) >= minRatio)
+            hi = mid;
+        else
+            lo = mid;
+    }
+    return blend(color, target, hi);
+}
+
 } // namespace
 
 Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, const QString &hyprlandEvents)
@@ -201,6 +224,20 @@ Theme::Palette Theme::readThemeColors(const QString &path) {
         const QColor fg = palette.colors.value("foreground");
         const QColor bg = palette.colors.value("background", palette.light ? QColor("#fafafa") : QColor("#0e0e10"));
         palette.colors.insert("dark_foreground", blend(fg, bg, 0.30));
+    }
+
+    // Guarantee WCAG readability of muted and dark_foreground against card surfaces
+    // (some Omarchy dark themes set color8/muted near the background luminance).
+    if (palette.colors.contains("foreground")
+        && (palette.colors.contains("lighter_background") || palette.colors.contains("background"))) {
+        const QColor fg = palette.colors.value("foreground");
+        const QColor surface = palette.colors.value("lighter_background", palette.colors.value("background"));
+        const QColor baseMuted = palette.colors.value("muted", blend(fg, surface, 0.45));
+        palette.colors.insert("muted", ensureContrast(baseMuted, surface, fg, 4.5));
+        if (palette.colors.contains("dark_foreground")) {
+            palette.colors.insert("dark_foreground",
+                                  ensureContrast(palette.colors.value("dark_foreground"), surface, fg, 5.5));
+        }
     }
     return palette;
 }

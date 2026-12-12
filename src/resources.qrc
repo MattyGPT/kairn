@@ -1,6 +1,17 @@
 <RCC>
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
+        <file alias="qml/BannerCard.qml">qml/BannerCard.qml</file>
+        <file alias="qml/NavRail.qml">qml/NavRail.qml</file>
+        <file alias="qml/OverviewPage.qml">qml/OverviewPage.qml</file>
+        <file alias="qml/SnapshotsPage.qml">qml/SnapshotsPage.qml</file>
+        <file alias="qml/RestoreWizardDialog.qml">qml/RestoreWizardDialog.qml</file>
+        <file alias="qml/SourcesPage.qml">qml/SourcesPage.qml</file>
+        <file alias="qml/EstimateDialog.qml">qml/EstimateDialog.qml</file>
+        <file alias="qml/PoliciesStoragePage.qml">qml/PoliciesStoragePage.qml</file>
+        <file alias="qml/ActivityPage.qml">qml/ActivityPage.qml</file>
+        <file alias="qml/ProfileDialog.qml">qml/ProfileDialog.qml</file>
+        <file alias="qml/ShortcutsOverlay.qml">qml/ShortcutsOverlay.qml</file>
         <file alias="kairn.svg">../share/kairn.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
