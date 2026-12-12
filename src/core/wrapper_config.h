@@ -20,6 +20,12 @@ public:
     static QString rewriteArrays(const QString &originalContent, const QStringList &localPaths,
                                  const QStringList &synologyPaths, QString *error = nullptr);
 
+    // Additive alias matching design doc naming.
+    static QString renderUpdatedScript(const QString &originalContent, const QStringList &localPaths,
+                                       const QStringList &synologyPaths, QString *error = nullptr) {
+        return rewriteArrays(originalContent, localPaths, synologyPaths, error);
+    }
+
     // Produces a unified-style diff preview between original and updated content.
     static QString diffPreview(const QString &originalContent, const QString &updatedContent);
 
@@ -31,6 +37,9 @@ public:
     static bool applyAtomically(const QString &scriptPath, const QStringList &localPaths,
                                 const QStringList &synologyPaths, const QString &backupDir,
                                 QString *error = nullptr);
+
+    // Validates a single path for safe inclusion in a bash array literal.
+    static bool isSafeWrapperPath(const QString &path, QString *error = nullptr);
 };
 
 } // namespace kairn

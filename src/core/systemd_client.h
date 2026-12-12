@@ -41,10 +41,17 @@ signals:
     void statusChanged(const kairn::SystemdStatus &status);
     void liveLogLine(const QString &line);
 
+private slots:
+    void onUnitPropertiesChanged();
+    void onJournalReadyRead();
+
 private:
     QString m_serviceName;
     QString m_timerName;
+    QString m_serviceObjectPath;
+    QString m_timerObjectPath;
     QProcess *m_journalProcess = nullptr;
+    QByteArray m_journalBuffer;
 };
 
 } // namespace kairn
