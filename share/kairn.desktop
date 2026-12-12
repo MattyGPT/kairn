@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Kairn
+Comment=Kopia Backup & Restore Manager
+Comment[da]=Kopia sikkerhedskopi- og gendannelseshåndtering
+Comment[ar]=مدير النسخ الاحتياطي والاستعادة لـ Kopia
+Keywords=kopia;backup;restore;snapshot;archive;
+Exec=kairn %f
+Icon=kairn
+Terminal=false
+Categories=System;Utility;Archiving;
+StartupWMClass=kairn

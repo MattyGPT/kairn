@@ -1,0 +1,17 @@
+{
+  "All files": "All files",
+  "Another file dialog is already open.": "Another file dialog is already open.",
+  "Cannot reach the desktop session bus for the file chooser.": "Cannot reach the desktop session bus for the file chooser.",
+  "Desktop file chooser portal is unavailable.": "Desktop file chooser portal is unavailable.",
+  "Desktop file chooser portal restarted before finishing.": "Desktop file chooser portal restarted before finishing.",
+  "File chooser did not respond.": "File chooser did not respond.",
+  "File chooser returned an error.": "File chooser returned an error.",
+  "Files": "Files",
+  "Kopia Backup & Restore Manager": "Kopia Backup & Restore Manager",
+  "Lock": "Lock",
+  "Quit": "Quit",
+  "Ready": "Ready",
+  "Refresh": "Refresh",
+  "Show or hide the shortcuts": "Show or hide the shortcuts",
+  "Unlock": "Unlock"
+}

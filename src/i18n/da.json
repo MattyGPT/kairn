@@ -1,0 +1,17 @@
+{
+  "All files": "Alle filer",
+  "Another file dialog is already open.": "En anden fildialog er allerede åben.",
+  "Cannot reach the desktop session bus for the file chooser.": "Kan ikke nå skrivebordets sessionsbus til filvælgeren.",
+  "Desktop file chooser portal is unavailable.": "Skrivebordets filvælgerportal er ikke tilgængelig.",
+  "Desktop file chooser portal restarted before finishing.": "Skrivebordets filvælgerportal genstartede før den blev færdig.",
+  "File chooser did not respond.": "Filvælgeren svarede ikke.",
+  "File chooser returned an error.": "Filvælgeren returnerede en fejl.",
+  "Files": "Filer",
+  "Kopia Backup & Restore Manager": "Kopia sikkerhedskopi- og gendannelseshåndtering",
+  "Lock": "Lås",
+  "Quit": "Afslut",
+  "Ready": "Klar",
+  "Refresh": "Opdater",
+  "Show or hide the shortcuts": "Vis eller skjul genvejene",
+  "Unlock": "Lås op"
+}

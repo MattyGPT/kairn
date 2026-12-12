@@ -1,0 +1,17 @@
+{
+  "All files": "كل الملفات",
+  "Another file dialog is already open.": "مربع حوار ملفات آخر مفتوح بالفعل.",
+  "Cannot reach the desktop session bus for the file chooser.": "تعذر الوصول إلى ناقل جلسة سطح المكتب لمنتقي الملفات.",
+  "Desktop file chooser portal is unavailable.": "بوابة منتقي الملفات لسطح المكتب غير متاحة.",
+  "Desktop file chooser portal restarted before finishing.": "أعادت بوابة منتقي الملفات التشغيل قبل الانتهاء.",
+  "File chooser did not respond.": "لم يستجب منتقي الملفات.",
+  "File chooser returned an error.": "أرجع منتقي الملفات خطأً.",
+  "Files": "ملفات",
+  "Kopia Backup & Restore Manager": "مدير النسخ الاحتياطي والاستعادة لـ Kopia",
+  "Lock": "قفل",
+  "Quit": "إنهاء",
+  "Ready": "جاهز",
+  "Refresh": "تحديث",
+  "Show or hide the shortcuts": "إظهار أو إخفاء الاختصارات",
+  "Unlock": "فتح القفل"
+}
