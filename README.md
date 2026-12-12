@@ -4,6 +4,25 @@
 
 It gives you zero-anxiety backup health clarity, effortless file and version recovery, safe local & NAS source/schedule management, live deduplication & storage analytics, and filterable run diagnostics — without blocking startup behind a password wall.
 
+![Kairn Overview (Dark Theme)](docs/screenshots/overview-dark.png)
+
+## Screenshots
+
+| Overview (Light Theme) | Snapshots & File Browser |
+| :---: | :---: |
+| ![Overview Light](docs/screenshots/overview-light.png) | ![Snapshots and Restore](docs/screenshots/snapshots.png) |
+| *Tracks Omarchy light/dark palettes live with WCAG-safe contrast* | *Timeline, folder browser, file versions, diff, FUSE mount & Safe Restore* |
+
+| Sources & Schedule | Storage Analytics |
+| :---: | :---: |
+| ![Sources and Schedule](docs/screenshots/sources-schedule.png) | ![Storage Analytics](docs/screenshots/storage-analytics.png) |
+| *Local & NAS sources with dry-run estimates and systemd timer editor* | *Deduplication funnel, per-source footprint, and 30-run storage trend* |
+
+| Activity & Live Diagnostics |
+| :---: |
+| ![Activity and Diagnostics](docs/screenshots/activity-diagnostics.png) |
+| *Pinned live backup progress, run history, and filterable redacted logs* |
+
 ## Features
 
 - **Overview**: Status hero with semantic health stripe, 4 KPI cards (Snapshots, Stored Footprint, Efficiency, Schedule & Maintenance), 3-state NAS/removable mount health (`Mounted` green, `Offline · Skipped Safely` calm neutral/blue, `Path Missing` red), and recent backup activity.
