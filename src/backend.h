@@ -100,8 +100,19 @@ class Backend : public QObject {
     Q_PROPERTY(bool versionDrawerOpen READ versionDrawerOpen WRITE setVersionDrawerOpen NOTIFY browserChanged)
     Q_PROPERTY(QString versionTargetPath READ versionTargetPath NOTIFY browserChanged)
     Q_PROPERTY(bool previewOpen READ previewOpen WRITE setPreviewOpen NOTIFY browserChanged)
+    Q_PROPERTY(bool previewLoading READ previewLoading NOTIFY browserChanged)
     Q_PROPERTY(QString previewTitle READ previewTitle NOTIFY browserChanged)
     Q_PROPERTY(QString previewContent READ previewContent NOTIFY browserChanged)
+    Q_PROPERTY(bool previewIsImage READ previewIsImage NOTIFY browserChanged)
+    Q_PROPERTY(bool previewIsBinary READ previewIsBinary NOTIFY browserChanged)
+    Q_PROPERTY(bool previewTooLarge READ previewTooLarge NOTIFY browserChanged)
+    Q_PROPERTY(bool previewTruncated READ previewTruncated NOTIFY browserChanged)
+    Q_PROPERTY(QString previewDataUri READ previewDataUri NOTIFY browserChanged)
+    Q_PROPERTY(QString previewMimeType READ previewMimeType NOTIFY browserChanged)
+    Q_PROPERTY(qint64 previewSizeBytes READ previewSizeBytes NOTIFY browserChanged)
+    Q_PROPERTY(QString previewSizeText READ previewSizeText NOTIFY browserChanged)
+    Q_PROPERTY(QString previewObjectId READ previewObjectId NOTIFY browserChanged)
+    Q_PROPERTY(QString previewError READ previewError NOTIFY browserChanged)
     Q_PROPERTY(QString activeMountPoint READ activeMountPoint NOTIFY browserChanged)
     Q_PROPERTY(QString diffTitle READ diffTitle NOTIFY browserChanged)
     Q_PROPERTY(QString diffSummary READ diffSummary NOTIFY browserChanged)
@@ -313,8 +324,19 @@ public:
     QString versionTargetPath() const { return m_versionTargetPath; }
     bool previewOpen() const { return m_previewOpen; }
     void setPreviewOpen(bool open);
+    bool previewLoading() const { return m_previewLoading; }
     QString previewTitle() const { return m_previewTitle; }
     QString previewContent() const { return m_previewContent; }
+    bool previewIsImage() const { return m_previewIsImage; }
+    bool previewIsBinary() const { return m_previewIsBinary; }
+    bool previewTooLarge() const { return m_previewTooLarge; }
+    bool previewTruncated() const { return m_previewTruncated; }
+    QString previewDataUri() const { return m_previewDataUri; }
+    QString previewMimeType() const { return m_previewMimeType; }
+    qint64 previewSizeBytes() const { return m_previewSizeBytes; }
+    QString previewSizeText() const { return kairn::formatBytes(m_previewSizeBytes); }
+    QString previewObjectId() const { return m_previewObjectId; }
+    QString previewError() const { return m_previewError; }
     QString activeMountPoint() const { return m_activeMountPoint; }
     QString diffTitle() const { return m_diffTitle; }
     QString diffSummary() const { return m_diffSummary; }
@@ -486,7 +508,8 @@ public:
     Q_INVOKABLE void browseInto(const QString &fullPath, const QString &objectId = {});
     Q_INVOKABLE void browseUp();
     Q_INVOKABLE void openVersionHistory(const QString &fullPath);
-    Q_INVOKABLE void previewEntry(const QString &fullPath, const QString &objectId);
+    Q_INVOKABLE void previewEntry(const QString &fullPath, const QString &objectId, qint64 sizeBytes = -1);
+    Q_INVOKABLE void prepareRestoreForPreview();
     Q_INVOKABLE void togglePinSelectedSnapshot();
     Q_INVOKABLE void diffSelectedSnapshotVsPrevious();
     Q_INVOKABLE void deleteSelectedSnapshot();
@@ -634,8 +657,19 @@ private:
     bool m_versionDrawerOpen = false;
     QString m_versionTargetPath;
     bool m_previewOpen = false;
+    bool m_previewLoading = false;
     QString m_previewTitle;
     QString m_previewContent;
+    bool m_previewIsImage = false;
+    bool m_previewIsBinary = false;
+    bool m_previewTooLarge = false;
+    bool m_previewTruncated = false;
+    QString m_previewDataUri;
+    QString m_previewMimeType;
+    qint64 m_previewSizeBytes = -1;
+    QString m_previewObjectId;
+    QString m_previewError;
+    quint64 m_previewRequestSeq = 0;
     QString m_activeMountPoint;
     QString m_diffTitle;
     QString m_diffSummary;

@@ -53,6 +53,8 @@ ApplicationWindow {
             profileDialog.open()
         } else if (backend.initialDialog === "shortcuts") {
             helpPopup.open()
+        } else if (backend.initialDialog === "preview") {
+            backend.previewEntry("Alpine-Sunrise-2026.png", "kobj105", 1840000)
         }
     }
 

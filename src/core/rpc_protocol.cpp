@@ -204,7 +204,7 @@ bool hasControlChars(const QString &s) {
 }
 
 bool isValidObjectId(const QString &id) {
-    if (id.isEmpty() || id.size() > 512 || id.startsWith('-') || hasControlChars(id))
+    if (id.isEmpty() || id.size() > 4096 || id.startsWith('-') || hasControlChars(id))
         return false;
     // Kopia object IDs look like "k<hex>", "Ik<hex>", optionally followed by "/subpath".
     const QStringList segments = id.split('/');

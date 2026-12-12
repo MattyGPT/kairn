@@ -1,9 +1,12 @@
+#include <QBuffer>
 #include <QDir>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QPainter>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTimer>
@@ -595,6 +598,198 @@ private slots:
         const QString dropInContent = QString::fromUtf8(
             kairn::HermeticRepo::readFile(QDir(tempDropInDir).filePath(QStringLiteral("kairn-override.conf"))));
         QVERIFY(dropInContent.contains(QStringLiteral("OnCalendar=*-*-* 04:30:00")));
+
+        broker.disconnectBroker();
+    }
+
+    void previewImagesTextBinariesAndOversizedHandling() {
+        kairn::HermeticRepo fixture;
+        QString initErr;
+        QVERIFY2(fixture.init(&initErr), qPrintable(initErr));
+        fixture.applyIsolatedEnvironment();
+
+        // Create a real high-detail JPEG > 512 KB (verifying the 16 MB image cap works without truncation)
+        QImage jpegImg(1200, 900, QImage::Format_RGB32);
+        for (int y = 0; y < jpegImg.height(); ++y) {
+            QRgb *row = reinterpret_cast<QRgb *>(jpegImg.scanLine(y));
+            for (int x = 0; x < jpegImg.width(); ++x) {
+                const int r = (x * 17 + y * 31 + ((x ^ y) & 0x7F)) & 0xFF;
+                const int g = (x * 29 + y * 13 + ((x * y) & 0x7F)) & 0xFF;
+                const int b = (x * 7 + y * 43 + ((x + y) & 0xFF)) & 0xFF;
+                row[x] = qRgb(r, g, b);
+            }
+        }
+        QByteArray jpegBytes;
+        {
+            QBuffer buf(&jpegBytes);
+            QVERIFY(buf.open(QIODevice::WriteOnly));
+            QVERIFY(jpegImg.save(&buf, "JPEG", 98));
+        }
+        QVERIFY2(jpegBytes.size() > 512 * 1024,
+                 qPrintable(QStringLiteral("Expected JPEG > 512KB, got %1").arg(jpegBytes.size())));
+
+        // Create a real valid PNG image
+        QImage pngImg(64, 48, QImage::Format_ARGB32);
+        pngImg.fill(QColor(40, 120, 210));
+        QByteArray pngBytes;
+        {
+            QBuffer buf(&pngBytes);
+            QVERIFY(buf.open(QIODevice::WriteOnly));
+            QVERIFY(pngImg.save(&buf, "PNG"));
+        }
+        QVERIFY(pngBytes.size() >= 64);
+
+        // Create a non-image binary PDF stub with NUL bytes
+        const QByteArray pdfBytes("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n\x00\x01\x02\x03 binary payload", 40);
+
+        QString writeErr;
+        QVERIFY2(fixture.writeSourceFile(QStringLiteral("photos/sample-photo.jpg"), jpegBytes, &writeErr),
+                 qPrintable(writeErr));
+        QVERIFY2(fixture.writeSourceFile(QStringLiteral("photos/badge.png"), pngBytes, &writeErr),
+                 qPrintable(writeErr));
+        QVERIFY2(fixture.writeSourceFile(QStringLiteral("document.pdf"), pdfBytes, &writeErr),
+                 qPrintable(writeErr));
+
+        kairn::ProcessBrokerClient broker(nullptr, helperPath());
+        broker.connectUser(fixture.configPath());
+        QVERIFY2(waitForConnected(broker), "Failed to connect broker for preview tests");
+
+        const auto backupResp = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kBackupStart),
+                                         QJsonObject{{"paths", QJsonArray{fixture.sourceDirPath()}}});
+        QVERIFY2(backupResp.ok, qPrintable(backupResp.error.message));
+
+        const auto listResp = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotList));
+        QVERIFY2(listResp.ok, qPrintable(listResp.error.message));
+        const auto snap = kairn::SnapshotInfo::fromJson(
+            listResp.result.toObject().value(QStringLiteral("snapshots")).toArray().first().toObject());
+        QVERIFY(!snap.rootObjectId.isEmpty());
+
+        // Resolve nested photos/ directory entries
+        const auto lsPhotos = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotLs),
+                                       QJsonObject{{"objectId", snap.rootObjectId + QStringLiteral("/photos")},
+                                                   {"parentPath", QStringLiteral("photos")}});
+        QVERIFY2(lsPhotos.ok, qPrintable(lsPhotos.error.message));
+        QString jpgObjId;
+        QString pngObjId;
+        for (const QJsonValue &v : lsPhotos.result.toObject().value(QStringLiteral("entries")).toArray()) {
+            const auto e = kairn::DirEntry::fromJson(v.toObject());
+            if (e.name == QStringLiteral("sample-photo.jpg"))
+                jpgObjId = e.objectId;
+            if (e.name == QStringLiteral("badge.png"))
+                pngObjId = e.objectId;
+        }
+        QVERIFY(!jpgObjId.isEmpty());
+        QVERIFY(!pngObjId.isEmpty());
+
+        // Resolve root document.pdf and hello.txt
+        const auto lsRoot = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotLs),
+                                     QJsonObject{{"objectId", snap.rootObjectId}});
+        QVERIFY2(lsRoot.ok, qPrintable(lsRoot.error.message));
+        QString pdfObjId;
+        QString textObjId;
+        for (const QJsonValue &v : lsRoot.result.toObject().value(QStringLiteral("entries")).toArray()) {
+            const auto e = kairn::DirEntry::fromJson(v.toObject());
+            if (e.name == QStringLiteral("document.pdf"))
+                pdfObjId = e.objectId;
+            if (e.name == QStringLiteral("hello.txt"))
+                textObjId = e.objectId;
+        }
+        QVERIFY(!pdfObjId.isEmpty());
+        QVERIFY(!textObjId.isEmpty());
+
+        // 1. Real >512KB JPEG preview -> full dataUri, isImage=true, not truncated, decodes back identically
+        const auto jpgResp = callSync(
+            broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+            QJsonObject{{"objectId", jpgObjId}, {"fileName", QStringLiteral("sample-photo.jpg")}});
+        QVERIFY2(jpgResp.ok, qPrintable(jpgResp.error.message));
+        const QJsonObject jpgObj = jpgResp.result.toObject();
+        QCOMPARE(jpgObj.value(QStringLiteral("isImage")).toBool(), true);
+        QCOMPARE(jpgObj.value(QStringLiteral("mimeType")).toString(), QStringLiteral("image/jpeg"));
+        QCOMPARE(jpgObj.value(QStringLiteral("truncated")).toBool(), false);
+        QCOMPARE(jpgObj.value(QStringLiteral("tooLarge")).toBool(), false);
+        QCOMPARE(jpgObj.value(QStringLiteral("size")).toInteger(), static_cast<qint64>(jpegBytes.size()));
+        const QString jpgUri = jpgObj.value(QStringLiteral("dataUri")).toString();
+        QVERIFY(jpgUri.startsWith(QStringLiteral("data:image/jpeg;base64,")));
+        const QByteArray decodedJpg = QByteArray::fromBase64(jpgUri.mid(QStringLiteral("data:image/jpeg;base64,").size()).toLatin1());
+        QCOMPARE(decodedJpg, jpegBytes);
+        QImage decodedImg;
+        QVERIFY(decodedImg.loadFromData(decodedJpg, "JPEG"));
+        QCOMPARE(decodedImg.size(), QSize(1200, 900));
+
+        // 2. Real PNG preview WITHOUT fileName hint -> detected via magic bytes alone
+        const auto pngResp = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+                                      QJsonObject{{"objectId", pngObjId}});
+        QVERIFY2(pngResp.ok, qPrintable(pngResp.error.message));
+        const QJsonObject pngObj = pngResp.result.toObject();
+        QCOMPARE(pngObj.value(QStringLiteral("isImage")).toBool(), true);
+        QCOMPARE(pngObj.value(QStringLiteral("mimeType")).toString(), QStringLiteral("image/png"));
+        QCOMPARE(pngObj.value(QStringLiteral("tooLarge")).toBool(), false);
+        const QString pngUri = pngObj.value(QStringLiteral("dataUri")).toString();
+        QVERIFY(pngUri.startsWith(QStringLiteral("data:image/png;base64,")));
+        const QByteArray decodedPng = QByteArray::fromBase64(pngUri.mid(QStringLiteral("data:image/png;base64,").size()).toLatin1());
+        QCOMPARE(decodedPng, pngBytes);
+
+        // 3. Text file preview
+        const auto txtResp = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+                                      QJsonObject{{"objectId", textObjId}, {"fileName", QStringLiteral("hello.txt")}});
+        QVERIFY2(txtResp.ok, qPrintable(txtResp.error.message));
+        const QJsonObject txtObj = txtResp.result.toObject();
+        QCOMPARE(txtObj.value(QStringLiteral("isImage")).toBool(), false);
+        QCOMPARE(txtObj.value(QStringLiteral("isBinary")).toBool(), false);
+        QCOMPARE(txtObj.value(QStringLiteral("mimeType")).toString(), QStringLiteral("text/plain"));
+        QCOMPARE(txtObj.value(QStringLiteral("content")).toString(), QStringLiteral("Hello from Kairn v1\n"));
+
+        // 4. Non-image binary file (PDF) -> isBinary=true, isImage=false, empty content & dataUri
+        const auto pdfResp = callSync(broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+                                      QJsonObject{{"objectId", pdfObjId}, {"fileName", QStringLiteral("document.pdf")}});
+        QVERIFY2(pdfResp.ok, qPrintable(pdfResp.error.message));
+        const QJsonObject pdfObj = pdfResp.result.toObject();
+        QCOMPARE(pdfObj.value(QStringLiteral("isImage")).toBool(), false);
+        QCOMPARE(pdfObj.value(QStringLiteral("isBinary")).toBool(), true);
+        QCOMPARE(pdfObj.value(QStringLiteral("mimeType")).toString(), QStringLiteral("application/pdf"));
+        QVERIFY(pdfObj.value(QStringLiteral("content")).toString().isEmpty());
+        QVERIFY(pdfObj.value(QStringLiteral("dataUri")).toString().isEmpty());
+
+        // 5a. Oversized image detected during streaming (cap lowered via maxImageBytes)
+        const auto overStreamResp = callSync(
+            broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+            QJsonObject{{"objectId", jpgObjId},
+                        {"fileName", QStringLiteral("sample-photo.jpg")},
+                        {"maxImageBytes", 4096}});
+        QVERIFY2(overStreamResp.ok, qPrintable(overStreamResp.error.message));
+        const QJsonObject overStreamObj = overStreamResp.result.toObject();
+        QCOMPARE(overStreamObj.value(QStringLiteral("isImage")).toBool(), true);
+        QCOMPARE(overStreamObj.value(QStringLiteral("tooLarge")).toBool(), true);
+        QCOMPARE(overStreamObj.value(QStringLiteral("truncated")).toBool(), true);
+        QVERIFY(overStreamObj.value(QStringLiteral("dataUri")).toString().isEmpty());
+
+        // 5b. Oversized image short-circuited via expectedSize > 16 MB
+        const qint64 twentyMb = 20LL * 1024 * 1024;
+        const auto overFastResp = callSync(
+            broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+            QJsonObject{{"objectId", jpgObjId},
+                        {"fileName", QStringLiteral("huge-photo.jpg")},
+                        {"expectedSize", twentyMb}});
+        QVERIFY2(overFastResp.ok, qPrintable(overFastResp.error.message));
+        const QJsonObject overFastObj = overFastResp.result.toObject();
+        QCOMPARE(overFastObj.value(QStringLiteral("isImage")).toBool(), true);
+        QCOMPARE(overFastObj.value(QStringLiteral("tooLarge")).toBool(), true);
+        QCOMPARE(overFastObj.value(QStringLiteral("size")).toInteger(), twentyMb);
+        QVERIFY(overFastObj.value(QStringLiteral("dataUri")).toString().isEmpty());
+
+        // 6. Error handling (non-existent objectId + invalid flag-like objectId)
+        const auto missingResp = callSync(
+            broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+            QJsonObject{{"objectId", QStringLiteral("k00000000000000000000000000000000")}});
+        QVERIFY(!missingResp.ok);
+        QCOMPARE(missingResp.error.code, kairn::rpc::kErrKopiaFailed);
+        QVERIFY(!missingResp.error.message.isEmpty());
+
+        const auto invalidResp = callSync(
+            broker, QString::fromLatin1(kairn::rpc::methods::kSnapshotPreview),
+            QJsonObject{{"objectId", QStringLiteral("--evil-flag")}});
+        QVERIFY(!invalidResp.ok);
+        QCOMPARE(invalidResp.error.code, kairn::rpc::kErrValidation);
 
         broker.disconnectBroker();
     }

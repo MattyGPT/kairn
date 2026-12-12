@@ -111,7 +111,7 @@ private:
     void handleSnapshotVersions(const RpcRequest &req, Responder respond);
     void handleSnapshotEstimate(const RpcRequest &req, Responder respond);
     RpcResponse handleSnapshotDiff(const RpcRequest &req);
-    RpcResponse handleSnapshotPreview(const RpcRequest &req);
+    void handleSnapshotPreview(const RpcRequest &req, Responder respond);
     RpcResponse handleContentStats(const RpcRequest &req);
     RpcResponse handleBlobStats(const RpcRequest &req);
     RpcResponse handleMaintenanceInfo(const RpcRequest &req);

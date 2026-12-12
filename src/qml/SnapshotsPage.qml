@@ -84,11 +84,17 @@ Item {
         spacing: 12
 
         // -------------------------------------------------------------------
-        // Left Pane (260px): Source Filter + Snapshot Timeline
+        // Left Pane: Source Filter + Snapshot Timeline
         // -------------------------------------------------------------------
         Rectangle {
-            Layout.preferredWidth: page.width < 920 ? 220 : 264
+            id: leftPane
+            readonly property bool drawerOpen: backend.versionDrawerOpen || backend.previewOpen
+            Layout.preferredWidth: drawerOpen
+                                   ? (page.width < 1050 ? 200 : 236)
+                                   : (page.width < 920 ? 216 : 264)
+            Layout.minimumWidth: 185
             Layout.fillHeight: true
+            clip: true
             radius: Math.min(8, Math.max(4, theme.radius))
             color: theme.colors.lighter_background || theme.background
             border.color: Qt.alpha(theme.colors.selection, 0.6)
@@ -366,8 +372,20 @@ Item {
         // Center Pane (fillWidth): Breadcrumbs + Search + Virtualized File Tree
         // -------------------------------------------------------------------
         Rectangle {
+            id: centerPane
+            objectName: "fileBrowserPane"
+            readonly property bool showModifiedCol: width >= 440
+            readonly property bool showModeCol: width >= 570
+            readonly property bool compactActionBar: width < 490
+            readonly property var currentEntry: (fileList.currentIndex >= 0
+                                                 && fileList.currentIndex < backend.dirEntryModel.count)
+                                                ? backend.dirEntryModel.get(fileList.currentIndex)
+                                                : null
+
             Layout.fillWidth: true
+            Layout.minimumWidth: 260
             Layout.fillHeight: true
+            clip: true
             radius: Math.min(8, Math.max(4, theme.radius))
             color: theme.colors.lighter_background || theme.background
             border.color: Qt.alpha(theme.colors.selection, 0.6)
@@ -393,53 +411,66 @@ Item {
                 // Breadcrumbs + Filter Bar
                 RowLayout {
                     Layout.fillWidth: true
-                    spacing: 8
+                    spacing: 6
 
                     Button {
                         text: "↑"
                         enabled: backend.currentBrowsePath.length > 0
                         flat: true
                         focusPolicy: Qt.NoFocus
-                        Layout.preferredWidth: 34
+                        Layout.preferredWidth: 32
                         onClicked: backend.browseUp()
                     }
 
-                    RowLayout {
+                    Flickable {
                         Layout.fillWidth: true
-                        LayoutMirroring.enabled: false
-                        spacing: 4
+                        Layout.minimumWidth: 40
+                        Layout.preferredHeight: Math.max(32, crumbRow.implicitHeight)
+                        contentWidth: crumbRow.implicitWidth
+                        contentHeight: height
+                        flickableDirection: Flickable.HorizontalFlick
+                        clip: true
 
-                        Repeater {
-                            model: backend.breadcrumbs
-                            delegate: RowLayout {
-                                required property int index
-                                required property var modelData
-                                spacing: 4
+                        RowLayout {
+                            id: crumbRow
+                            height: parent.height
+                            LayoutMirroring.enabled: false
+                            spacing: 2
 
-                                Label {
-                                    visible: index > 0
-                                    text: "/"
-                                    color: theme.colors.muted || theme.foreground
-                                }
+                            Repeater {
+                                model: backend.breadcrumbs
+                                delegate: RowLayout {
+                                    required property int index
+                                    required property var modelData
+                                    spacing: 2
 
-                                Button {
-                                    text: modelData.label
-                                    flat: true
-                                    focusPolicy: Qt.NoFocus
-                                    font.family: "monospace"
-                                    font.pixelSize: Math.max(11, theme.textSize - 1)
-                                    onClicked: backend.browseInto(modelData.path)
+                                    Label {
+                                        visible: index > 0
+                                        text: "/"
+                                        color: theme.colors.muted || theme.foreground
+                                    }
+
+                                    Button {
+                                        text: modelData.label
+                                        flat: true
+                                        focusPolicy: Qt.NoFocus
+                                        leftPadding: 6
+                                        rightPadding: 6
+                                        font.family: "monospace"
+                                        font.pixelSize: Math.max(11, theme.textSize - 1)
+                                        onClicked: backend.browseInto(modelData.path)
+                                    }
                                 }
                             }
                         }
-
-                        Item { Layout.fillWidth: true }
                     }
 
                     TextField {
                         id: searchField
                         objectName: "snapshotSearchField"
-                        Layout.preferredWidth: 200
+                        Layout.preferredWidth: centerPane.width < 460 ? 124 : 188
+                        Layout.minimumWidth: 88
+                        Layout.maximumWidth: 220
                         placeholderText: qsTr("Filter files (/)")
                         text: backend.browseFilter
                         onTextChanged: backend.browseFilter = text
@@ -456,13 +487,14 @@ Item {
                     Item { Layout.preferredWidth: 28 }
                     Label {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 60
                         text: qsTr("NAME")
                         font.pixelSize: 10
                         font.bold: true
                         color: theme.colors.muted || theme.foreground
                     }
                     Label {
-                        Layout.preferredWidth: 82
+                        Layout.preferredWidth: 74
                         horizontalAlignment: Text.AlignRight
                         text: qsTr("SIZE")
                         font.pixelSize: 10
@@ -470,7 +502,8 @@ Item {
                         color: theme.colors.muted || theme.foreground
                     }
                     Label {
-                        Layout.preferredWidth: 122
+                        visible: centerPane.showModifiedCol
+                        Layout.preferredWidth: 116
                         horizontalAlignment: Text.AlignRight
                         text: qsTr("MODIFIED")
                         font.pixelSize: 10
@@ -478,8 +511,8 @@ Item {
                         color: theme.colors.muted || theme.foreground
                     }
                     Label {
-                        visible: page.width > 1020
-                        Layout.preferredWidth: 84
+                        visible: centerPane.showModeCol
+                        Layout.preferredWidth: 82
                         horizontalAlignment: Text.AlignRight
                         text: qsTr("MODE")
                         font.pixelSize: 10
@@ -511,6 +544,7 @@ Item {
                         required property string fullPath
                         required property string objectId
                         required property bool isDir
+                        required property real sizeBytes
                         required property string sizeText
                         required property string modTimeText
                         required property string permissions
@@ -531,7 +565,7 @@ Item {
                                 if (entryRow.isDir)
                                     backend.browseInto(entryRow.fullPath, entryRow.objectId)
                                 else
-                                    backend.previewEntry(entryRow.fullPath, entryRow.objectId)
+                                    backend.previewEntry(entryRow.fullPath, entryRow.objectId, entryRow.sizeBytes)
                             }
                         }
 
@@ -556,6 +590,7 @@ Item {
 
                             Label {
                                 Layout.fillWidth: true
+                                Layout.minimumWidth: 60
                                 LayoutMirroring.enabled: false
                                 horizontalAlignment: Text.AlignLeft
                                 text: entryRow.name
@@ -566,7 +601,7 @@ Item {
                             }
 
                             Label {
-                                Layout.preferredWidth: 82
+                                Layout.preferredWidth: 74
                                 horizontalAlignment: Text.AlignRight
                                 text: entryRow.sizeText
                                 font.pixelSize: Math.max(11, theme.textSize - 1)
@@ -574,7 +609,8 @@ Item {
                             }
 
                             Label {
-                                Layout.preferredWidth: 122
+                                visible: centerPane.showModifiedCol
+                                Layout.preferredWidth: 116
                                 horizontalAlignment: Text.AlignRight
                                 text: entryRow.modTimeText
                                 font.pixelSize: Math.max(11, theme.textSize - 1)
@@ -582,8 +618,8 @@ Item {
                             }
 
                             Label {
-                                visible: page.width > 1020
-                                Layout.preferredWidth: 84
+                                visible: centerPane.showModeCol
+                                Layout.preferredWidth: 82
                                 LayoutMirroring.enabled: false
                                 horizontalAlignment: Text.AlignRight
                                 text: entryRow.permissions
@@ -619,70 +655,100 @@ Item {
                     }
                 }
 
-                // Sticky Action / Selection Bar
+                // Sticky Action / Selection Bar (adapts cleanly without overflow when drawer is open)
                 Rectangle {
                     Layout.fillWidth: true
-                    implicitHeight: selBarRow.implicitHeight + 14
+                    implicitHeight: selBarCol.implicitHeight + 12
                     radius: Math.min(6, Math.max(4, theme.radius))
                     color: Qt.alpha(theme.background, 0.72)
                     border.color: Qt.alpha(theme.colors.selection, 0.65)
+                    clip: true
 
-                    RowLayout {
-                        id: selBarRow
+                    ColumnLayout {
+                        id: selBarCol
                         anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 12
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
                         anchors.topMargin: 6
                         anchors.bottomMargin: 6
-                        spacing: 8
+                        spacing: 4
 
                         Label {
+                            visible: centerPane.compactActionBar
                             Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             text: backend.dirEntryModel.checkedCount > 0
                                   ? qsTr("%1 item(s) selected (%2)").arg(backend.dirEntryModel.checkedCount).arg(backend.dirEntryModel.checkedBytesText)
                                   : qsTr("Select files or restore current folder")
-                            font.pixelSize: Math.max(11, theme.textSize - 1)
-                            color: theme.foreground
+                            font.pixelSize: Math.max(10, theme.textSize - 2)
+                            color: theme.colors.muted || theme.foreground
                             elide: Text.ElideRight
                         }
 
-                        Button {
-                            objectName: "versionsButton"
-                            text: qsTr("Versions (V)")
-                            flat: true
-                            focusPolicy: Qt.NoFocus
-                            onClicked: page.toggleVersionDrawer()
-                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
 
-                        Button {
-                            text: qsTr("Preview")
-                            flat: true
-                            focusPolicy: Qt.NoFocus
-                            enabled: fileList.currentIndex >= 0
-                            onClicked: {
-                                var cur = backend.dirEntryModel.get(fileList.currentIndex)
-                                if (cur && !cur.isDir)
-                                    backend.previewEntry(cur.fullPath, cur.objectId)
+                            Label {
+                                visible: !centerPane.compactActionBar
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: backend.dirEntryModel.checkedCount > 0
+                                      ? qsTr("%1 item(s) selected (%2)").arg(backend.dirEntryModel.checkedCount).arg(backend.dirEntryModel.checkedBytesText)
+                                      : qsTr("Select files or restore current folder")
+                                font.pixelSize: Math.max(11, theme.textSize - 1)
+                                color: theme.foreground
+                                elide: Text.ElideRight
                             }
-                        }
 
-                        Button {
-                            id: restoreBtn
-                            objectName: "openRestoreButton"
-                            text: qsTr("Restore…")
-                            highlighted: true
-                            focusPolicy: Qt.NoFocus
-                            Material.roundedScale: theme.radius
-                            onClicked: {
-                                backend.prepareRestoreForSelection()
-                                page.openRestoreRequested()
+                            Item {
+                                visible: centerPane.compactActionBar
+                                Layout.fillWidth: true
                             }
-                            contentItem: Label {
-                                text: restoreBtn.text
-                                font: restoreBtn.font
-                                color: theme.accentForeground
-                                horizontalAlignment: Text.AlignHCenter
-                                verticalAlignment: Text.AlignVCenter
+
+                            Button {
+                                objectName: "versionsButton"
+                                text: centerPane.width < 340 ? qsTr("Versions") : qsTr("Versions (V)")
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                leftPadding: 8
+                                rightPadding: 8
+                                onClicked: page.toggleVersionDrawer()
+                            }
+
+                            Button {
+                                objectName: "previewButton"
+                                text: qsTr("Preview")
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                leftPadding: 8
+                                rightPadding: 8
+                                enabled: Boolean(centerPane.currentEntry && !centerPane.currentEntry.isDir)
+                                onClicked: {
+                                    var cur = centerPane.currentEntry
+                                    if (cur && !cur.isDir)
+                                        backend.previewEntry(cur.fullPath, cur.objectId, cur.sizeBytes)
+                                }
+                            }
+
+                            Button {
+                                id: restoreBtn
+                                objectName: "openRestoreButton"
+                                text: qsTr("Restore…")
+                                highlighted: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: {
+                                    backend.prepareRestoreForSelection()
+                                    page.openRestoreRequested()
+                                }
+                                contentItem: Label {
+                                    text: restoreBtn.text
+                                    font: restoreBtn.font
+                                    color: theme.accentForeground
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
                             }
                         }
                     }
@@ -691,13 +757,18 @@ Item {
         }
 
         // -------------------------------------------------------------------
-        // Slide-Over Right Drawer: Time Machine File Version History / Preview
+        // Right Split Pane: Time Machine File Version History / File Preview
         // -------------------------------------------------------------------
         Rectangle {
+            id: rightDrawer
             objectName: "versionDrawer"
             visible: backend.versionDrawerOpen || backend.previewOpen
-            Layout.preferredWidth: 280
+            Layout.preferredWidth: backend.previewOpen
+                                   ? (page.width >= 1120 ? 372 : (page.width >= 900 ? 324 : 284))
+                                   : 280
+            Layout.minimumWidth: 260
             Layout.fillHeight: true
+            clip: true
             radius: Math.min(8, Math.max(4, theme.radius))
             color: theme.colors.lighter_background || theme.background
             border.color: Qt.alpha(theme.accent, 0.45)
@@ -717,6 +788,7 @@ Item {
                         color: theme.foreground
                     }
                     Button {
+                        objectName: "closeDrawerButton"
                         text: "✕"
                         flat: true
                         focusPolicy: Qt.NoFocus
@@ -738,23 +810,467 @@ Item {
                     elide: Text.ElideMiddle
                 }
 
-                // Preview Text Pane
-                ScrollView {
+                // -----------------------------------------------------------
+                // Rich File Preview Pane (Loading / Error / Image / Binary / Text)
+                // -----------------------------------------------------------
+                ColumnLayout {
+                    id: previewPane
                     visible: backend.previewOpen
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
+                    spacing: 8
 
-                    TextArea {
-                        readOnly: true
-                        LayoutMirroring.enabled: false
-                        text: backend.previewContent
-                        font.family: "monospace"
-                        font.pixelSize: Math.max(11, theme.textSize - 1)
-                        wrapMode: Text.Wrap
-                        background: Rectangle {
-                            color: Qt.alpha(theme.background, 0.7)
+                    readonly property bool imageDecodeError: backend.previewIsImage && !backend.previewTooLarge
+                                                             && previewImage.status === Image.Error
+                    readonly property bool showLoading: backend.previewLoading
+                    readonly property bool showError: !showLoading && (backend.previewError.length > 0 || imageDecodeError)
+                    readonly property bool showImage: !showLoading && !showError && backend.previewIsImage && !backend.previewTooLarge
+                    readonly property bool showBinaryCard: !showLoading && !showError && !showImage
+                                                           && (backend.previewTooLarge || backend.previewIsBinary)
+                    readonly property bool showText: !showLoading && !showError && !showImage && !showBinaryCard
+
+                    // Metadata chips bar (MIME + size + natural image dimensions)
+                    Flow {
+                        visible: !previewPane.showLoading && !previewPane.showError
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Rectangle {
+                            visible: backend.previewMimeType.length > 0
+                            implicitWidth: mimeChipLbl.implicitWidth + 12
+                            implicitHeight: 20
                             radius: 4
+                            color: Qt.alpha(theme.accent, 0.18)
+                            Label {
+                                id: mimeChipLbl
+                                anchors.centerIn: parent
+                                text: backend.previewMimeType
+                                font.family: "monospace"
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: theme.accent
+                            }
+                        }
+
+                        Rectangle {
+                            visible: backend.previewSizeBytes >= 0
+                            implicitWidth: sizeChipLbl.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 4
+                            color: Qt.alpha(theme.colors.selection, 0.45)
+                            Label {
+                                id: sizeChipLbl
+                                anchors.centerIn: parent
+                                text: backend.previewSizeText
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: theme.foreground
+                            }
+                        }
+
+                        Rectangle {
+                            visible: previewPane.showImage && previewImage.implicitWidth > 0 && previewImage.implicitHeight > 0
+                            implicitWidth: dimChipLbl.implicitWidth + 12
+                            implicitHeight: 20
+                            radius: 4
+                            color: Qt.alpha(theme.colors.selection, 0.45)
+                            Label {
+                                id: dimChipLbl
+                                anchors.centerIn: parent
+                                text: qsTr("%1 × %2").arg(previewImage.implicitWidth).arg(previewImage.implicitHeight)
+                                font.family: "monospace"
+                                font.pixelSize: 10
+                                font.bold: true
+                                color: theme.foreground
+                            }
+                        }
+                    }
+
+                    // 1. Loading State
+                    Rectangle {
+                        objectName: "previewLoadingState"
+                        visible: previewPane.showLoading
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 6
+                        color: Qt.alpha(theme.background, 0.6)
+                        border.color: Qt.alpha(theme.colors.selection, 0.45)
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: parent.width - 32
+                            spacing: 10
+
+                            BusyIndicator {
+                                Layout.alignment: Qt.AlignHCenter
+                                running: previewPane.showLoading
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("Loading preview…")
+                                font.bold: true
+                                font.pixelSize: theme.textSize
+                                color: theme.foreground
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("Fetching object from repository…")
+                                font.pixelSize: Math.max(10, theme.textSize - 1)
+                                color: theme.colors.muted || theme.foreground
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+
+                    // 2. Error State
+                    Rectangle {
+                        objectName: "previewErrorState"
+                        visible: previewPane.showError
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 6
+                        color: Qt.alpha(theme.colors.red || "#f7768e", 0.12)
+                        border.color: Qt.alpha(theme.colors.red || "#f7768e", 0.65)
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: parent.width - 28
+                            spacing: 10
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: qsTr("Preview Unavailable")
+                                font.bold: true
+                                font.pixelSize: theme.textSize + 1
+                                color: theme.colors.red || "#f7768e"
+                                wrapMode: Text.Wrap
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: backend.previewError.length > 0
+                                      ? backend.previewError
+                                      : qsTr("Could not decode image data.")
+                                font.pixelSize: Math.max(11, theme.textSize - 1)
+                                color: theme.foreground
+                                wrapMode: Text.Wrap
+                            }
+
+                            Button {
+                                id: errorRestoreBtn
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Restore…")
+                                highlighted: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: backend.prepareRestoreForPreview()
+                                contentItem: Label {
+                                    text: errorRestoreBtn.text
+                                    font: errorRestoreBtn.font
+                                    color: theme.accentForeground
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Image Preview State
+                    ColumnLayout {
+                        objectName: "previewImageContainer"
+                        visible: previewPane.showImage
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 8
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: 6
+                            color: Qt.alpha(theme.background, 0.78)
+                            border.color: Qt.alpha(theme.colors.selection, 0.55)
+                            clip: true
+
+                            Image {
+                                id: previewImage
+                                objectName: "previewImage"
+                                anchors.fill: parent
+                                anchors.margins: 8
+                                source: (backend.previewOpen && backend.previewIsImage && !backend.previewTooLarge)
+                                        ? backend.previewDataUri
+                                        : ""
+                                fillMode: Image.PreserveAspectFit
+                                autoTransform: true
+                                smooth: true
+                                asynchronous: true
+                                cache: false
+                            }
+
+                            BusyIndicator {
+                                anchors.centerIn: parent
+                                visible: previewImage.status === Image.Loading
+                                running: visible
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Label {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: (previewImage.implicitWidth > 0 && previewImage.implicitHeight > 0)
+                                      ? qsTr("%1 × %2 px · %3")
+                                            .arg(previewImage.implicitWidth)
+                                            .arg(previewImage.implicitHeight)
+                                            .arg(backend.previewSizeText)
+                                      : backend.previewSizeText
+                                font.pixelSize: Math.max(10, theme.textSize - 1)
+                                color: theme.colors.muted || theme.foreground
+                                elide: Text.ElideRight
+                            }
+
+                            Button {
+                                id: imgRestoreBtn
+                                text: qsTr("Restore…")
+                                highlighted: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: backend.prepareRestoreForPreview()
+                                contentItem: Label {
+                                    text: imgRestoreBtn.text
+                                    font: imgRestoreBtn.font
+                                    color: theme.accentForeground
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Non-Image Binary or Oversized Image Info Card
+                    Rectangle {
+                        objectName: "previewBinaryCard"
+                        visible: previewPane.showBinaryCard
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        radius: 6
+                        color: Qt.alpha(theme.background, 0.65)
+                        border.color: backend.previewTooLarge
+                                      ? Qt.alpha(theme.colors.yellow || "#e0af68", 0.65)
+                                      : Qt.alpha(theme.colors.selection, 0.55)
+
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: parent.width - 28
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.alignment: Qt.AlignHCenter
+                                implicitWidth: binBadgeLbl.implicitWidth + 16
+                                implicitHeight: 24
+                                radius: 4
+                                color: backend.previewTooLarge
+                                       ? Qt.alpha(theme.colors.yellow || "#e0af68", 0.22)
+                                       : Qt.alpha(theme.colors.selection, 0.55)
+                                Label {
+                                    id: binBadgeLbl
+                                    anchors.centerIn: parent
+                                    text: backend.previewTooLarge ? qsTr("OVERSIZED IMAGE") : qsTr("BINARY FILE")
+                                    font.pixelSize: 10
+                                    font.bold: true
+                                    color: backend.previewTooLarge
+                                           ? (theme.colors.yellow || "#e0af68")
+                                           : theme.foreground
+                                }
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: backend.previewTooLarge
+                                      ? qsTr("Image Too Large for Inline Preview")
+                                      : qsTr("Inline Preview Unavailable")
+                                font.bold: true
+                                font.pixelSize: theme.textSize + 1
+                                color: theme.foreground
+                                wrapMode: Text.Wrap
+                            }
+
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: backend.previewTooLarge
+                                      ? qsTr("This image exceeds the 16 MB inline preview limit. Restore the file to view it locally.")
+                                      : qsTr("Inline preview is not supported for this binary file type. Restore the file to open it locally.")
+                                font.pixelSize: Math.max(11, theme.textSize - 1)
+                                color: theme.colors.muted || theme.foreground
+                                wrapMode: Text.Wrap
+                            }
+
+                            Rectangle {
+                                Layout.fillWidth: true
+                                implicitHeight: metaGrid.implicitHeight + 16
+                                radius: 6
+                                color: Qt.alpha(theme.colors.lighter_background || theme.background, 0.85)
+                                border.color: Qt.alpha(theme.colors.selection, 0.45)
+
+                                GridLayout {
+                                    id: metaGrid
+                                    anchors.fill: parent
+                                    anchors.margins: 8
+                                    columns: 2
+                                    columnSpacing: 10
+                                    rowSpacing: 4
+
+                                    Label {
+                                        text: qsTr("Type")
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: theme.colors.muted || theme.foreground
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        LayoutMirroring.enabled: false
+                                        horizontalAlignment: Text.AlignLeft
+                                        text: backend.previewMimeType || "application/octet-stream"
+                                        font.family: "monospace"
+                                        font.pixelSize: 10
+                                        color: theme.foreground
+                                        elide: Text.ElideRight
+                                    }
+
+                                    Label {
+                                        text: qsTr("Size")
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: theme.colors.muted || theme.foreground
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: backend.previewSizeText
+                                        font.pixelSize: 10
+                                        color: theme.foreground
+                                    }
+
+                                    Label {
+                                        text: qsTr("Object ID")
+                                        font.pixelSize: 10
+                                        font.bold: true
+                                        color: theme.colors.muted || theme.foreground
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        LayoutMirroring.enabled: false
+                                        horizontalAlignment: Text.AlignLeft
+                                        text: backend.previewObjectId || "—"
+                                        font.family: "monospace"
+                                        font.pixelSize: 10
+                                        color: theme.foreground
+                                        elide: Text.ElideMiddle
+                                    }
+                                }
+                            }
+
+                            Button {
+                                id: binRestoreBtn
+                                objectName: "previewRestoreButton"
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Restore…")
+                                highlighted: true
+                                focusPolicy: Qt.NoFocus
+                                Material.roundedScale: theme.radius
+                                onClicked: backend.prepareRestoreForPreview()
+                                contentItem: Label {
+                                    text: binRestoreBtn.text
+                                    font: binRestoreBtn.font
+                                    color: theme.accentForeground
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+                    }
+
+                    // 5. Text Preview State
+                    ColumnLayout {
+                        objectName: "previewTextContainer"
+                        visible: previewPane.showText
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        spacing: 6
+
+                        Rectangle {
+                            visible: backend.previewTruncated
+                            Layout.fillWidth: true
+                            implicitHeight: truncLbl.implicitHeight + 12
+                            radius: 5
+                            color: Qt.alpha(theme.colors.yellow || "#e0af68", 0.18)
+                            border.color: Qt.alpha(theme.colors.yellow || "#e0af68", 0.55)
+
+                            Label {
+                                id: truncLbl
+                                anchors.fill: parent
+                                anchors.margins: 6
+                                text: qsTr("Showing first 512 KB of %1. Restore the file to view full contents.").arg(backend.previewSizeText)
+                                font.pixelSize: 10
+                                color: theme.foreground
+                                wrapMode: Text.Wrap
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            ScrollView {
+                                anchors.fill: parent
+                                clip: true
+
+                                TextArea {
+                                    objectName: "previewTextArea"
+                                    readOnly: true
+                                    selectByMouse: true
+                                    LayoutMirroring.enabled: false
+                                    text: backend.previewContent
+                                    color: theme.foreground
+                                    font.family: "monospace"
+                                    font.pixelSize: Math.max(11, theme.textSize - 1)
+                                    wrapMode: Text.Wrap
+                                    background: Rectangle {
+                                        color: Qt.alpha(theme.background, 0.7)
+                                        radius: 4
+                                        border.color: Qt.alpha(theme.colors.selection, 0.45)
+                                    }
+                                }
+                            }
+
+                            Label {
+                                anchors.centerIn: parent
+                                visible: backend.previewContent.length === 0
+                                text: qsTr("(Empty file)")
+                                font.italic: true
+                                font.pixelSize: theme.textSize
+                                color: theme.colors.muted || theme.foreground
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Button {
+                                text: qsTr("Restore…")
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                onClicked: backend.prepareRestoreForPreview()
+                            }
                         }
                     }
                 }

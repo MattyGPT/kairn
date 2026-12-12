@@ -4,6 +4,7 @@
 #include "core/rpc_protocol.h"
 #include "core/wrapper_config.h"
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -11,9 +12,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
+#include <QRadialGradient>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStorageInfo>
@@ -87,6 +93,120 @@ QStringList computeFallbackNextRuns(const QString &onCalendar) {
     for (int i = 0; i < 3; ++i)
         out << QDateTime(d.addDays(i), scheduled).toString(QStringLiteral("ddd yyyy-MM-dd HH:mm"));
     return out;
+}
+
+QString demoSampleImageDataUri() {
+    static const QString cached = []() {
+        QImage img(480, 320, QImage::Format_ARGB32);
+        img.fill(Qt::transparent);
+
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        // Alpine sunrise sky gradient
+        QLinearGradient sky(0, 0, 0, 210);
+        sky.setColorAt(0.0, QColor(24, 34, 68));
+        sky.setColorAt(0.45, QColor(78, 72, 128));
+        sky.setColorAt(0.78, QColor(214, 118, 96));
+        sky.setColorAt(1.0, QColor(246, 198, 130));
+        p.fillRect(0, 0, 480, 215, sky);
+
+        // Soft glowing sun disc
+        QRadialGradient sunGlow(330, 145, 78);
+        sunGlow.setColorAt(0.0, QColor(255, 246, 205, 240));
+        sunGlow.setColorAt(0.35, QColor(255, 210, 135, 160));
+        sunGlow.setColorAt(1.0, QColor(255, 160, 100, 0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(sunGlow);
+        p.drawEllipse(QPointF(330, 145), 78, 78);
+
+        // Distant mountain range
+        QPainterPath farRange;
+        farRange.moveTo(0, 215);
+        farRange.lineTo(0, 168);
+        farRange.lineTo(75, 118);
+        farRange.lineTo(148, 152);
+        farRange.lineTo(230, 96);
+        farRange.lineTo(315, 148);
+        farRange.lineTo(395, 108);
+        farRange.lineTo(480, 154);
+        farRange.lineTo(480, 215);
+        farRange.closeSubpath();
+        p.setBrush(QColor(64, 58, 96));
+        p.drawPath(farRange);
+
+        // Near mountain silhouette
+        QPainterPath nearRange;
+        nearRange.moveTo(0, 215);
+        nearRange.lineTo(0, 182);
+        nearRange.lineTo(95, 138);
+        nearRange.lineTo(185, 186);
+        nearRange.lineTo(275, 132);
+        nearRange.lineTo(368, 178);
+        nearRange.lineTo(445, 146);
+        nearRange.lineTo(480, 174);
+        nearRange.lineTo(480, 215);
+        nearRange.closeSubpath();
+        p.setBrush(QColor(34, 38, 62));
+        p.drawPath(nearRange);
+
+        // Alpine lake reflection
+        QLinearGradient lake(0, 215, 0, 320);
+        lake.setColorAt(0.0, QColor(58, 64, 98));
+        lake.setColorAt(0.45, QColor(36, 46, 74));
+        lake.setColorAt(1.0, QColor(18, 24, 42));
+        p.fillRect(0, 215, 480, 105, lake);
+
+        // Shimmering sun reflection ripples on the lake
+        for (int i = 0; i < 7; ++i) {
+            const int y = 224 + i * 12;
+            const int halfW = 46 - i * 4;
+            p.setBrush(QColor(252, 212, 145, 130 - i * 14));
+            p.drawRoundedRect(330 - halfW, y, halfW * 2, 4, 2, 2);
+        }
+
+        // Subtle stars in upper sky
+        p.setBrush(QColor(255, 255, 255, 180));
+        const QList<QPoint> stars = {{42, 28}, {112, 46}, {188, 22}, {256, 38}, {410, 26}, {448, 52}};
+        for (const QPoint &pt : stars)
+            p.drawEllipse(pt, 1, 1);
+
+        p.end();
+
+        QByteArray pngBytes;
+        QBuffer buf(&pngBytes);
+        buf.open(QIODevice::WriteOnly);
+        img.save(&buf, "PNG");
+        return QStringLiteral("data:image/png;base64,") + QString::fromLatin1(pngBytes.toBase64());
+    }();
+    return cached;
+}
+
+QString guessDemoMime(const QString &fullPath) {
+    const QString ext = QFileInfo(fullPath).suffix().toLower();
+    if (ext == QStringLiteral("png"))
+        return QStringLiteral("image/png");
+    if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))
+        return QStringLiteral("image/jpeg");
+    if (ext == QStringLiteral("webp"))
+        return QStringLiteral("image/webp");
+    if (ext == QStringLiteral("gif"))
+        return QStringLiteral("image/gif");
+    if (ext == QStringLiteral("bmp"))
+        return QStringLiteral("image/bmp");
+    if (ext == QStringLiteral("svg"))
+        return QStringLiteral("image/svg+xml");
+    if (ext == QStringLiteral("pdf"))
+        return QStringLiteral("application/pdf");
+    if (ext == QStringLiteral("xlsx"))
+        return QStringLiteral("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    if (ext == QStringLiteral("zip"))
+        return QStringLiteral("application/zip");
+    if (ext == QStringLiteral("mov"))
+        return QStringLiteral("video/quicktime");
+    if (ext == QStringLiteral("dng") || ext == QStringLiteral("raw"))
+        return QStringLiteral("image/x-raw");
+    return QStringLiteral("text/plain");
 }
 
 } // namespace
@@ -1415,6 +1535,10 @@ void Backend::setPreviewOpen(bool open) {
     if (m_previewOpen == open)
         return;
     m_previewOpen = open;
+    if (!open) {
+        ++m_previewRequestSeq;
+        m_previewLoading = false;
+    }
     emit browserChanged();
 }
 
@@ -1992,6 +2116,8 @@ void Backend::selectSnapshot(const QString &snapshotId) {
     m_dirEntryModel.setFilterText({});
     m_versionDrawerOpen = false;
     m_previewOpen = false;
+    m_previewLoading = false;
+    ++m_previewRequestSeq;
     rebuildBreadcrumbs();
 
     if (m_demoMode) {
@@ -2042,13 +2168,22 @@ void Backend::loadDemoDirectory(const QString &snapshotId, const QString &path) 
     };
 
     if (path.isEmpty()) {
-        mk(QStringLiteral("Finance"), QStringLiteral("dir"), 0, 5, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir01"));
-        mk(QStringLiteral("Notes"), QStringLiteral("dir"), 0, 2, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir02"));
-        mk(QStringLiteral("Design"), QStringLiteral("dir"), 0, 14, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir03"));
-        mk(QStringLiteral("Quarterly-Report-2026.pdf"), QStringLiteral("file"), 4820000, 3, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj101"));
-        mk(QStringLiteral("Architecture-Notes.md"), QStringLiteral("file"), 28400, 4, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj102"));
-        mk(QStringLiteral("Budget-2026.xlsx"), QStringLiteral("file"), 1240000, 26, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj103"));
-        mk(QStringLiteral("backup-checklist.txt"), QStringLiteral("file"), 4120, 72, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj104"));
+        if (snapshotId == QStringLiteral("m1a03")) {
+            mk(QStringLiteral("2026"), QStringLiteral("dir"), 0, 4, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir10"));
+            mk(QStringLiteral("Alpine-Sunrise-2026.png"), QStringLiteral("file"), 1840000, 3, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj105"));
+            mk(QStringLiteral("Coastal-Cliffs.jpg"), QStringLiteral("file"), 2460000, 12, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj106"));
+            mk(QStringLiteral("DSC_4812.RAW"), QStringLiteral("file"), 24800000, 18, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj107"));
+            mk(QStringLiteral("camera-notes.txt"), QStringLiteral("file"), 2180, 24, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj108"));
+        } else {
+            mk(QStringLiteral("Finance"), QStringLiteral("dir"), 0, 5, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir01"));
+            mk(QStringLiteral("Notes"), QStringLiteral("dir"), 0, 2, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir02"));
+            mk(QStringLiteral("Design"), QStringLiteral("dir"), 0, 14, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir03"));
+            mk(QStringLiteral("Alpine-Sunrise-2026.png"), QStringLiteral("file"), 1840000, 3, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj105"));
+            mk(QStringLiteral("Quarterly-Report-2026.pdf"), QStringLiteral("file"), 4820000, 3, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj101"));
+            mk(QStringLiteral("Architecture-Notes.md"), QStringLiteral("file"), 28400, 4, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj102"));
+            mk(QStringLiteral("Budget-2026.xlsx"), QStringLiteral("file"), 1240000, 26, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj103"));
+            mk(QStringLiteral("backup-checklist.txt"), QStringLiteral("file"), 4120, 72, QStringLiteral("-rw-r--r--"), QStringLiteral("kobj104"));
+        }
     } else if (path == QStringLiteral("Finance")) {
         mk(QStringLiteral("2026-Tax-Return.pdf"), QStringLiteral("file"), 6120000, 18, QStringLiteral("-rw-------"), QStringLiteral("kobj201"));
         mk(QStringLiteral("Invoices"), QStringLiteral("dir"), 0, 48, QStringLiteral("drwxr-xr-x"), QStringLiteral("kdir04"));
@@ -2069,9 +2204,14 @@ void Backend::browseInto(const QString &fullPath, const QString &objectId) {
     } else if (m_broker && m_broker->isConnected()) {
         QString targetObj = objectId;
         if (targetObj.isEmpty()) {
-            for (const auto &s : m_snapshots)
-                if (s.id == m_selectedSnapshotId)
-                    targetObj = s.rootObjectId;
+            for (const auto &s : m_snapshots) {
+                if (s.id == m_selectedSnapshotId) {
+                    targetObj = fullPath.isEmpty()
+                                    ? s.rootObjectId
+                                    : (s.rootObjectId + QLatin1Char('/') + fullPath);
+                    break;
+                }
+            }
         }
         m_broker->call(QLatin1String(kairn::rpc::methods::kSnapshotLs),
                        QJsonObject{{"objectId", targetObj}, {"path", fullPath}},
@@ -2151,6 +2291,9 @@ void Backend::populateDemoVersions(const QString &fullPath) {
 
 void Backend::openVersionHistory(const QString &fullPath) {
     m_versionTargetPath = fullPath.isEmpty() ? m_currentBrowsePath : fullPath;
+    m_previewOpen = false;
+    m_previewLoading = false;
+    ++m_previewRequestSeq;
     m_versionDrawerOpen = true;
     if (m_demoMode) {
         populateDemoVersions(m_versionTargetPath);
@@ -2174,33 +2317,140 @@ void Backend::openVersionHistory(const QString &fullPath) {
     emit browserChanged();
 }
 
-void Backend::previewEntry(const QString &fullPath, const QString &objectId) {
+void Backend::previewEntry(const QString &fullPath, const QString &objectId, qint64 sizeBytes) {
+    const quint64 reqSeq = ++m_previewRequestSeq;
     m_previewTitle = fullPath;
+    m_previewObjectId = objectId;
+    m_previewSizeBytes = sizeBytes;
+    m_previewContent.clear();
+    m_previewDataUri.clear();
+    m_previewError.clear();
+    m_previewMimeType.clear();
+    m_previewIsImage = false;
+    m_previewIsBinary = false;
+    m_previewTooLarge = false;
+    m_previewTruncated = false;
+    m_versionDrawerOpen = false;
     m_previewOpen = true;
+
+    if (m_previewSizeBytes < 0) {
+        for (const auto &e : m_dirEntryModel.entries()) {
+            if (e.fullPath == fullPath || (!objectId.isEmpty() && e.objectId == objectId)) {
+                m_previewSizeBytes = e.sizeBytes;
+                break;
+            }
+        }
+    }
+
     if (m_demoMode) {
-        m_previewContent = QStringLiteral(
-            "# %1\n\n"
-            "Snapshot: %2 (%3)\n"
-            "Object:   %4\n\n"
-            "- Verified content hash (BLAKE3-256)\n"
-            "- Encrypted at rest with AES256-GCM\n"
-            "- Safe isolated restore ready via Ctrl+Shift+R\n")
-                               .arg(fullPath, m_selectedSnapshotId, selectedSnapshotTimeText(), objectId);
+        m_previewLoading = false;
+        const QString mime = guessDemoMime(fullPath);
+        m_previewMimeType = mime;
+        const bool demoImage = mime.startsWith(QStringLiteral("image/")) && mime != QStringLiteral("image/x-raw");
+        if (demoImage) {
+            m_previewIsImage = true;
+            m_previewIsBinary = (mime != QStringLiteral("image/svg+xml"));
+            m_previewDataUri = demoSampleImageDataUri();
+            if (m_previewSizeBytes < 0)
+                m_previewSizeBytes = 1840000;
+        } else if (mime != QStringLiteral("text/plain")) {
+            m_previewIsBinary = true;
+            if (m_previewSizeBytes < 0)
+                m_previewSizeBytes = 4820000;
+        } else {
+            m_previewContent = QStringLiteral(
+                "# %1\n\n"
+                "Snapshot: %2 (%3)\n"
+                "Object:   %4\n\n"
+                "- Verified content hash (BLAKE3-256)\n"
+                "- Encrypted at rest with AES256-GCM\n"
+                "- Safe isolated restore ready via Ctrl+Shift+R\n")
+                                   .arg(fullPath, m_selectedSnapshotId, selectedSnapshotTimeText(), objectId);
+            if (m_previewSizeBytes < 0)
+                m_previewSizeBytes = m_previewContent.toUtf8().size();
+        }
         emit browserChanged();
         return;
     }
-    if (m_broker && m_broker->isConnected()) {
-        m_broker->call(QLatin1String(kairn::rpc::methods::kSnapshotPreview),
-                       QJsonObject{{"objectId", objectId}, {"maxBytes", 65536}},
-                       [this](const kairn::RpcResponse &resp) {
-                           if (resp.ok)
-                               m_previewContent = resp.result.toObject().value(QStringLiteral("content")).toString();
-                           else
-                               m_previewContent = resp.error.message;
-                           emit browserChanged();
-                       });
+
+    QString resolvedObjId = objectId;
+    if (resolvedObjId.isEmpty() && !fullPath.isEmpty()) {
+        for (const auto &s : m_snapshots) {
+            if (s.id == m_selectedSnapshotId && !s.rootObjectId.isEmpty()) {
+                resolvedObjId = s.rootObjectId + QLatin1Char('/') + fullPath;
+                break;
+            }
+        }
     }
+    m_previewObjectId = resolvedObjId;
+
+    if (!m_broker || !m_broker->isConnected()) {
+        m_previewLoading = false;
+        m_previewError = tr("Repository is locked. Unlock to preview files.");
+        emit browserChanged();
+        return;
+    }
+
+    if (resolvedObjId.isEmpty()) {
+        m_previewLoading = false;
+        m_previewError = tr("Missing object identifier for this file.");
+        emit browserChanged();
+        return;
+    }
+
+    m_previewLoading = true;
     emit browserChanged();
+
+    QJsonObject params{
+        {"objectId", resolvedObjId},
+        {"fileName", QFileInfo(fullPath).fileName()},
+    };
+    if (m_previewSizeBytes >= 0)
+        params.insert(QStringLiteral("expectedSize"), m_previewSizeBytes);
+
+    m_broker->call(QLatin1String(kairn::rpc::methods::kSnapshotPreview), params,
+                   [this, reqSeq](const kairn::RpcResponse &resp) {
+                       if (reqSeq != m_previewRequestSeq || !m_previewOpen)
+                           return;
+                       m_previewLoading = false;
+                       if (!resp.ok) {
+                           m_previewError = resp.error.message.isEmpty()
+                                                ? tr("Failed to load file preview.")
+                                                : resp.error.message;
+                           emit browserChanged();
+                           return;
+                       }
+
+                       const QJsonObject obj = resp.result.toObject();
+                       m_previewIsImage = obj.value(QStringLiteral("isImage")).toBool(false);
+                       m_previewIsBinary = obj.value(QStringLiteral("isBinary")).toBool(false);
+                       m_previewTooLarge = obj.value(QStringLiteral("tooLarge")).toBool(false);
+                       m_previewTruncated = obj.value(QStringLiteral("truncated")).toBool(false);
+                       m_previewMimeType = obj.value(QStringLiteral("mimeType")).toString();
+                       m_previewDataUri = obj.value(QStringLiteral("dataUri")).toString();
+                       m_previewContent = obj.value(QStringLiteral("content")).toString();
+
+                       const qint64 respSize = obj.contains(QStringLiteral("size"))
+                                                   ? obj.value(QStringLiteral("size")).toInteger(-1)
+                                                   : obj.value(QStringLiteral("sizeBytes")).toInteger(-1);
+                       if (respSize >= 0 && (m_previewSizeBytes < 0 || !m_previewTruncated))
+                           m_previewSizeBytes = respSize;
+
+                       if (m_previewIsImage && !m_previewTooLarge && m_previewDataUri.isEmpty()) {
+                           m_previewError = tr("Image preview data was empty.");
+                       }
+                       emit browserChanged();
+                   });
+}
+
+void Backend::prepareRestoreForPreview() {
+    if (m_previewObjectId.isEmpty() && m_previewTitle.isEmpty()) {
+        prepareRestoreForSelection();
+        emit openRestoreDialogRequested();
+        return;
+    }
+    prepareRestoreForVersion(m_previewObjectId, m_previewTitle,
+                             m_previewSizeBytes > 0 ? m_previewSizeBytes : 4096);
 }
 
 void Backend::togglePinSelectedSnapshot() {

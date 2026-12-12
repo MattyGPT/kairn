@@ -72,6 +72,11 @@ public:
         calledMethods << method;
         lastParams.insert(method, params);
         const qint64 id = ++m_id;
+        if (method == QLatin1String(kairn::rpc::methods::kSnapshotPreview) && deferPreview) {
+            pendingPreviewId = id;
+            pendingPreviewCallback = std::move(callback);
+            return id;
+        }
         if (callback) {
             QJsonValue res = QJsonObject{};
             if (method == QLatin1String(kairn::rpc::methods::kRepoStatus)) {
@@ -103,6 +108,14 @@ public:
         return id;
     }
 
+    void resolvePendingPreview(const kairn::RpcResponse &resp) {
+        if (pendingPreviewCallback) {
+            auto cb = std::move(pendingPreviewCallback);
+            pendingPreviewCallback = nullptr;
+            cb(resp);
+        }
+    }
+
     void setInactivityTimeoutMs(int) override {}
     void setJobActive(bool active) override { jobActiveObserved = active; }
 
@@ -110,6 +123,9 @@ public:
     QHash<QString, QJsonObject> lastParams;
     QString lastPolkitReason;
     bool jobActiveObserved = false;
+    bool deferPreview = false;
+    qint64 pendingPreviewId = 0;
+    Callback pendingPreviewCallback;
 
 private:
     kairn::BrokerMode m_mode = kairn::BrokerMode::Disconnected;
@@ -582,6 +598,156 @@ private slots:
         const auto runsDoc = QJsonDocument::fromJson(out.toUtf8());
         QVERIFY(runsDoc.isObject());
         QVERIFY(runsDoc.object().value(QStringLiteral("runs")).toArray().size() >= 5);
+    }
+
+    void filePreviewStatesAndNonOverlappingLayout() {
+        // 1. Demo mode: image preview, text preview, binary fallback, and non-overlapping split layout
+        {
+            Backend backend(nullptr, nullptr, true, QStringLiteral("healthy"), 1);
+            LoadedWindow ui;
+            QVERIFY(ui.load(&backend));
+
+            auto *browserPane = findItem(ui.window->contentItem(), QStringLiteral("fileBrowserPane"));
+            auto *drawer = findItem(ui.window->contentItem(), QStringLiteral("versionDrawer"));
+            auto *restoreBtn = findItem(ui.window->contentItem(), QStringLiteral("openRestoreButton"));
+            auto *previewBtn = findItem(ui.window->contentItem(), QStringLiteral("previewButton"));
+            QVERIFY(browserPane && drawer && restoreBtn && previewBtn);
+            QVERIFY(!drawer->isVisible());
+
+            // Open image preview in demo mode
+            backend.previewEntry(QStringLiteral("Alpine-Sunrise-2026.png"), QStringLiteral("kobj105"), 1840000);
+            QVERIFY(backend.previewOpen());
+            QVERIFY(backend.previewIsImage());
+            QVERIFY(backend.previewDataUri().startsWith(QStringLiteral("data:image/png;base64,")));
+            QTRY_VERIFY(drawer->isVisible());
+
+            auto *imgContainer = findItem(ui.window->contentItem(), QStringLiteral("previewImageContainer"));
+            auto *previewImg = findItem(ui.window->contentItem(), QStringLiteral("previewImage"));
+            QVERIFY(imgContainer && previewImg);
+            QTRY_VERIFY(imgContainer->isVisible());
+            QTRY_COMPARE(previewImg->property("status").toInt(), 1); // Image.Ready == 1
+            QCOMPARE(previewImg->property("implicitWidth").toInt(), 480);
+            QCOMPARE(previewImg->property("implicitHeight").toInt(), 320);
+
+            // Verify strict non-overlapping split layout: browser pane ends before drawer starts,
+            // and bottom action buttons fit completely inside browserPane!
+            QTRY_VERIFY(browserPane->width() >= 250);
+            QTRY_VERIFY(drawer->width() >= 260);
+            const QPointF browserRight = browserPane->mapToScene(QPointF(browserPane->width(), 0));
+            const QPointF drawerLeft = drawer->mapToScene(QPointF(0, 0));
+            QVERIFY2(browserRight.x() <= drawerLeft.x() + 1.0,
+                     qPrintable(QStringLiteral("Overlap detected: browserRight=%1 drawerLeft=%2")
+                                    .arg(browserRight.x())
+                                    .arg(drawerLeft.x())));
+            const QPointF restoreRight = restoreBtn->mapToScene(QPointF(restoreBtn->width(), 0));
+            QVERIFY2(restoreRight.x() <= browserRight.x() + 1.0,
+                     qPrintable(QStringLiteral("Restore button overflows browser pane: %1 > %2")
+                                    .arg(restoreRight.x())
+                                    .arg(browserRight.x())));
+
+            // Switch to text preview
+            backend.previewEntry(QStringLiteral("Architecture-Notes.md"), QStringLiteral("kobj102"), 28400);
+            auto *textContainer = findItem(ui.window->contentItem(), QStringLiteral("previewTextContainer"));
+            auto *textArea = findItem(ui.window->contentItem(), QStringLiteral("previewTextArea"));
+            QVERIFY(textContainer && textArea);
+            QTRY_VERIFY(textContainer->isVisible());
+            QVERIFY(!imgContainer->isVisible());
+            QVERIFY(textArea->property("text").toString().contains(QStringLiteral("Architecture-Notes.md")));
+
+            // Switch to binary fallback card (PDF)
+            backend.previewEntry(QStringLiteral("Quarterly-Report-2026.pdf"), QStringLiteral("kobj101"), 4820000);
+            auto *binCard = findItem(ui.window->contentItem(), QStringLiteral("previewBinaryCard"));
+            auto *binRestoreBtn = findItem(ui.window->contentItem(), QStringLiteral("previewRestoreButton"));
+            QVERIFY(binCard && binRestoreBtn);
+            QTRY_VERIFY(binCard->isVisible());
+            QVERIFY(binRestoreBtn->isVisible());
+            QVERIFY(!textContainer->isVisible());
+            QCOMPARE(backend.previewMimeType(), QStringLiteral("application/pdf"));
+
+            QVERIFY2(ui.warnings.isEmpty(), qPrintable(ui.warnings.join('\n')));
+        }
+
+        // 2. Live broker async states: Loading -> Image -> Oversized -> Error
+        {
+            FakeBrokerClient broker;
+            broker.deferPreview = true;
+            FakeFilePicker picker;
+            Backend live(&broker, &picker, false, QStringLiteral("healthy"), 1);
+            live.unlockRepository();
+            QVERIFY(live.unlocked());
+
+            LoadedWindow ui;
+            QVERIFY(ui.load(&live));
+
+            auto *loadingState = findItem(ui.window->contentItem(), QStringLiteral("previewLoadingState"));
+            auto *errorState = findItem(ui.window->contentItem(), QStringLiteral("previewErrorState"));
+            auto *imgContainer = findItem(ui.window->contentItem(), QStringLiteral("previewImageContainer"));
+            auto *binCard = findItem(ui.window->contentItem(), QStringLiteral("previewBinaryCard"));
+            QVERIFY(loadingState && errorState && imgContainer && binCard);
+
+            // Start async preview -> Loading state must be visible immediately
+            live.previewEntry(QStringLiteral("sample-camera-photo.jpg"), QStringLiteral("kimg01"), 1740000);
+            QVERIFY(live.previewLoading());
+            QTRY_VERIFY(loadingState->isVisible());
+            QVERIFY(!errorState->isVisible());
+            QVERIFY(!imgContainer->isVisible());
+
+            // Resolve with valid 1x1 PNG data URI -> Image state shown
+            const QString tinyPngUri = QStringLiteral(
+                "data:image/png;base64,"
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+            broker.resolvePendingPreview(kairn::RpcResponse::success(
+                broker.pendingPreviewId,
+                QJsonObject{
+                    {"objectId", QStringLiteral("kimg01")},
+                    {"size", 1740000},
+                    {"sizeBytes", 68},
+                    {"truncated", false},
+                    {"tooLarge", false},
+                    {"isImage", true},
+                    {"isBinary", true},
+                    {"mimeType", QStringLiteral("image/png")},
+                    {"dataUri", tinyPngUri},
+                    {"content", QString()},
+                }));
+            QVERIFY(!live.previewLoading());
+            QTRY_VERIFY(imgContainer->isVisible());
+            QVERIFY(!loadingState->isVisible());
+
+            // Oversized image (>16MB) -> Binary/Too-Large info card shown
+            live.previewEntry(QStringLiteral("huge-panorama.jpg"), QStringLiteral("kimg02"), 24000000);
+            QVERIFY(live.previewLoading());
+            broker.resolvePendingPreview(kairn::RpcResponse::success(
+                broker.pendingPreviewId,
+                QJsonObject{
+                    {"objectId", QStringLiteral("kimg02")},
+                    {"size", 24000000},
+                    {"sizeBytes", 24000000},
+                    {"truncated", true},
+                    {"tooLarge", true},
+                    {"isImage", true},
+                    {"isBinary", true},
+                    {"mimeType", QStringLiteral("image/jpeg")},
+                    {"dataUri", QString()},
+                    {"content", QString()},
+                }));
+            QVERIFY(live.previewTooLarge());
+            QTRY_VERIFY(binCard->isVisible());
+            QVERIFY(!imgContainer->isVisible());
+
+            // Error state -> Red error banner with actual reason (never blank)
+            live.previewEntry(QStringLiteral("corrupt.jpg"), QStringLiteral("kimg03"), 500000);
+            QVERIFY(live.previewLoading());
+            broker.resolvePendingPreview(kairn::RpcResponse::failure(
+                broker.pendingPreviewId, kairn::rpc::kErrKopiaFailed,
+                QStringLiteral("S3 object not found in repository")));
+            QCOMPARE(live.previewError(), QStringLiteral("S3 object not found in repository"));
+            QTRY_VERIFY(errorState->isVisible());
+            QVERIFY(!loadingState->isVisible());
+            QVERIFY(!binCard->isVisible());
+
+            QVERIFY2(ui.warnings.isEmpty(), qPrintable(ui.warnings.join('\n')));
+        }
     }
 };
 

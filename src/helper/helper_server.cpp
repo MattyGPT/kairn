@@ -39,8 +39,181 @@ constexpr auto kSystemctlBin = "/usr/bin/systemctl";
 constexpr auto kFusermountBin = "/usr/bin/fusermount3";
 
 constexpr qint64 kMaxPreviewBytes = 512 * 1024;
+constexpr qint64 kMaxImagePreviewBytes = 16 * 1024 * 1024;
+constexpr qint64 kNonImageBinaryStopBytes = 64 * 1024;
 constexpr qint64 kMaxFailureLogBytes = 256 * 1024;
 constexpr qsizetype kMaxStdinLineBytes = 4 * 1024 * 1024;
+
+bool isSupportedImageMime(const QString &mime) {
+    return mime == QStringLiteral("image/jpeg") || mime == QStringLiteral("image/png")
+           || mime == QStringLiteral("image/webp") || mime == QStringLiteral("image/gif")
+           || mime == QStringLiteral("image/bmp") || mime == QStringLiteral("image/svg+xml");
+}
+
+QString mimeFromExtension(const QString &fileName) {
+    if (fileName.isEmpty())
+        return {};
+    const QString ext = QFileInfo(fileName).suffix().toLower();
+    if (ext == QStringLiteral("jpg") || ext == QStringLiteral("jpeg"))
+        return QStringLiteral("image/jpeg");
+    if (ext == QStringLiteral("png"))
+        return QStringLiteral("image/png");
+    if (ext == QStringLiteral("webp"))
+        return QStringLiteral("image/webp");
+    if (ext == QStringLiteral("gif"))
+        return QStringLiteral("image/gif");
+    if (ext == QStringLiteral("bmp"))
+        return QStringLiteral("image/bmp");
+    if (ext == QStringLiteral("svg"))
+        return QStringLiteral("image/svg+xml");
+    if (ext == QStringLiteral("pdf"))
+        return QStringLiteral("application/pdf");
+    if (ext == QStringLiteral("zip"))
+        return QStringLiteral("application/zip");
+    if (ext == QStringLiteral("gz") || ext == QStringLiteral("tgz"))
+        return QStringLiteral("application/gzip");
+    if (ext == QStringLiteral("xz") || ext == QStringLiteral("zst") || ext == QStringLiteral("tar")
+        || ext == QStringLiteral("7z") || ext == QStringLiteral("rar"))
+        return QStringLiteral("application/x-archive");
+    if (ext == QStringLiteral("mp4") || ext == QStringLiteral("m4v"))
+        return QStringLiteral("video/mp4");
+    if (ext == QStringLiteral("mov"))
+        return QStringLiteral("video/quicktime");
+    if (ext == QStringLiteral("mkv"))
+        return QStringLiteral("video/x-matroska");
+    if (ext == QStringLiteral("avi"))
+        return QStringLiteral("video/x-msvideo");
+    if (ext == QStringLiteral("webm"))
+        return QStringLiteral("video/webm");
+    if (ext == QStringLiteral("mp3"))
+        return QStringLiteral("audio/mpeg");
+    if (ext == QStringLiteral("flac"))
+        return QStringLiteral("audio/flac");
+    if (ext == QStringLiteral("wav"))
+        return QStringLiteral("audio/wav");
+    if (ext == QStringLiteral("ogg") || ext == QStringLiteral("opus"))
+        return QStringLiteral("audio/ogg");
+    if (ext == QStringLiteral("xlsx"))
+        return QStringLiteral("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    if (ext == QStringLiteral("docx"))
+        return QStringLiteral("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    if (ext == QStringLiteral("pptx"))
+        return QStringLiteral("application/vnd.openxmlformats-officedocument.presentationml.presentation");
+    if (ext == QStringLiteral("raw") || ext == QStringLiteral("cr2") || ext == QStringLiteral("nef")
+        || ext == QStringLiteral("arw") || ext == QStringLiteral("dng"))
+        return QStringLiteral("image/x-raw");
+    if (ext == QStringLiteral("txt") || ext == QStringLiteral("md") || ext == QStringLiteral("log")
+        || ext == QStringLiteral("json") || ext == QStringLiteral("yaml") || ext == QStringLiteral("yml")
+        || ext == QStringLiteral("toml") || ext == QStringLiteral("xml") || ext == QStringLiteral("csv")
+        || ext == QStringLiteral("ini") || ext == QStringLiteral("conf") || ext == QStringLiteral("sh")
+        || ext == QStringLiteral("py") || ext == QStringLiteral("cpp") || ext == QStringLiteral("h")
+        || ext == QStringLiteral("qml") || ext == QStringLiteral("js") || ext == QStringLiteral("ts")
+        || ext == QStringLiteral("html") || ext == QStringLiteral("css"))
+        return QStringLiteral("text/plain");
+    return {};
+}
+
+bool containsNulInSample(const QByteArray &data) {
+    const qsizetype sampleLen = qMin<qsizetype>(data.size(), 8192);
+    for (qsizetype i = 0; i < sampleLen; ++i) {
+        if (data.at(i) == '\0')
+            return true;
+    }
+    return false;
+}
+
+QString detectImageMimeFromMagic(const QByteArray &data, bool finalCheck, const QString &extHint) {
+    if (data.size() >= 3 && static_cast<unsigned char>(data.at(0)) == 0xFF
+        && static_cast<unsigned char>(data.at(1)) == 0xD8
+        && static_cast<unsigned char>(data.at(2)) == 0xFF) {
+        return QStringLiteral("image/jpeg");
+    }
+    if (data.size() >= 8 && data.startsWith(QByteArrayLiteral("\x89PNG\r\n\x1a\n"))) {
+        // A valid PNG is at least 33 bytes (8-byte sig + 25-byte IHDR chunk).
+        // Mid-stream we upgrade the cap as soon as the signature appears; at finalization
+        // require either >= 33 bytes or an explicit .png extension so truncated synthetic
+        // 20-byte test stubs (like binary.bin) remain classified as non-image binary.
+        if (!finalCheck || data.size() >= 33 || extHint == QStringLiteral("image/png"))
+            return QStringLiteral("image/png");
+    }
+    if (data.size() >= 6 && (data.startsWith("GIF87a") || data.startsWith("GIF89a"))) {
+        return QStringLiteral("image/gif");
+    }
+    if (data.size() >= 12 && data.startsWith("RIFF") && data.mid(8, 4) == "WEBP") {
+        return QStringLiteral("image/webp");
+    }
+    if (data.size() >= 18 && data.at(0) == 'B' && data.at(1) == 'M') {
+        const quint32 dibSize = static_cast<unsigned char>(data.at(14))
+                                | (static_cast<quint32>(static_cast<unsigned char>(data.at(15))) << 8)
+                                | (static_cast<quint32>(static_cast<unsigned char>(data.at(16))) << 16)
+                                | (static_cast<quint32>(static_cast<unsigned char>(data.at(17))) << 24);
+        if (dibSize == 12 || dibSize == 40 || dibSize == 52 || dibSize == 56 || dibSize == 64
+            || dibSize == 108 || dibSize == 124) {
+            return QStringLiteral("image/bmp");
+        }
+    }
+    if (!containsNulInSample(data) && data.size() >= 4) {
+        const QByteArray head = data.left(qMin<qsizetype>(data.size(), 1024)).trimmed();
+        const QByteArray headLower = head.toLower();
+        if (headLower.startsWith("<svg")
+            || ((headLower.startsWith("<?xml") || headLower.startsWith("<!--")
+                 || headLower.startsWith("<!doctype svg"))
+                && headLower.contains("<svg"))) {
+            return QStringLiteral("image/svg+xml");
+        }
+    }
+    return {};
+}
+
+QString detectNonImageMimeFromMagic(const QByteArray &data, const QString &extHint, bool isBinary) {
+    if (data.startsWith("%PDF-"))
+        return QStringLiteral("application/pdf");
+    if (data.size() >= 4 && data.startsWith(QByteArrayLiteral("\x7f""ELF")))
+        return QStringLiteral("application/x-executable");
+    if (data.size() >= 2 && static_cast<unsigned char>(data.at(0)) == 0x1F
+        && static_cast<unsigned char>(data.at(1)) == 0x8B)
+        return QStringLiteral("application/gzip");
+    if (data.size() >= 4 && data.startsWith(QByteArrayLiteral("PK\x03\x04"))) {
+        if (extHint.startsWith(QStringLiteral("application/vnd.")))
+            return extHint;
+        return QStringLiteral("application/zip");
+    }
+    if (data.size() >= 12 && data.mid(4, 4) == "ftyp") {
+        if (extHint.startsWith(QStringLiteral("video/")))
+            return extHint;
+        return QStringLiteral("video/mp4");
+    }
+    if (!extHint.isEmpty() && !isSupportedImageMime(extHint))
+        return extHint;
+    return isBinary ? QStringLiteral("application/octet-stream") : QStringLiteral("text/plain");
+}
+
+QByteArray trimIncompleteUtf8Tail(QByteArray data) {
+    if (data.isEmpty())
+        return data;
+    // Strip trailing partial UTF-8 sequence if a multi-byte character was cut mid-codepoint.
+    qsizetype cont = 0;
+    qsizetype i = data.size() - 1;
+    while (i >= 0 && cont < 3 && (static_cast<unsigned char>(data.at(i)) & 0xC0) == 0x80) {
+        --i;
+        ++cont;
+    }
+    if (i >= 0) {
+        const unsigned char lead = static_cast<unsigned char>(data.at(i));
+        qsizetype expected = 1;
+        if ((lead & 0x80) == 0x00)
+            expected = 1;
+        else if ((lead & 0xE0) == 0xC0)
+            expected = 2;
+        else if ((lead & 0xF0) == 0xE0)
+            expected = 3;
+        else if ((lead & 0xF8) == 0xF0)
+            expected = 4;
+        if (cont + 1 < expected)
+            data.truncate(i);
+    }
+    return data;
+}
 
 void logStderr(const QString &msg) {
     QTextStream(stderr) << "[kairn-helper] " << msg << "\n";
@@ -375,6 +548,9 @@ void HelperServer::writeStdoutLine(const QByteArray &line) {
             remaining -= static_cast<qsizetype>(written);
         } else if (written < 0 && errno == EINTR) {
             continue;
+        } else if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            ::usleep(1000);
+            continue;
         } else {
             break;
         }
@@ -603,7 +779,7 @@ void HelperServer::dispatchRequest(const RpcRequest &request, Responder respond)
         return;
     }
     if (m == QLatin1String(rpc::methods::kSnapshotPreview)) {
-        respond(handleSnapshotPreview(request));
+        handleSnapshotPreview(request, std::move(respond));
         return;
     }
     if (m == QLatin1String(rpc::methods::kContentStats)) {
@@ -1193,93 +1369,278 @@ RpcResponse HelperServer::handleSnapshotDiff(const RpcRequest &req) {
     return RpcResponse::success(req.id, diff.toJson());
 }
 
-RpcResponse HelperServer::handleSnapshotPreview(const RpcRequest &req) {
+void HelperServer::handleSnapshotPreview(const RpcRequest &req, Responder respond) {
     QString cfgErr;
     const QString cfg = resolveConfigPath(req.params, &cfgErr);
-    if (cfg.isEmpty())
-        return RpcResponse::failure(req.id, rpc::kErrValidation, cfgErr);
+    if (cfg.isEmpty()) {
+        respond(RpcResponse::failure(req.id, rpc::kErrValidation, cfgErr));
+        return;
+    }
 
     const QString objectId = req.params.value(QStringLiteral("objectId")).toString();
-    if (!validate::isValidObjectId(objectId))
-        return RpcResponse::failure(req.id, rpc::kErrValidation, QStringLiteral("Invalid objectId for preview."));
+    if (!validate::isValidObjectId(objectId)) {
+        respond(RpcResponse::failure(req.id, rpc::kErrValidation, QStringLiteral("Invalid objectId for preview.")));
+        return;
+    }
+
+    QString fileName = req.params.value(QStringLiteral("fileName")).toString();
+    if (fileName.isEmpty())
+        fileName = req.params.value(QStringLiteral("path")).toString();
+    if (validate::hasControlChars(fileName)) {
+        respond(RpcResponse::failure(req.id, rpc::kErrValidation, QStringLiteral("Invalid fileName for preview.")));
+        return;
+    }
+
+    const qint64 expectedSize = req.params.contains(QStringLiteral("expectedSize"))
+                                    ? req.params.value(QStringLiteral("expectedSize")).toInteger(-1)
+                                    : req.params.value(QStringLiteral("sizeBytes")).toInteger(-1);
 
     const qint64 requestedMax = req.params.value(QStringLiteral("maxBytes")).toInteger(kMaxPreviewBytes);
-    const qint64 maxBytes = qBound<qint64>(1, requestedMax, kMaxPreviewBytes);
+    const qint64 textCap = qBound<qint64>(1, requestedMax, kMaxPreviewBytes);
+    const qint64 requestedImageMax = req.params.value(QStringLiteral("maxImageBytes")).toInteger(kMaxImagePreviewBytes);
+    const qint64 imageCap = qBound<qint64>(1, requestedImageMax, kMaxImagePreviewBytes);
+
+    const QString extMime = mimeFromExtension(fileName);
+    const bool extIsImage = isSupportedImageMime(extMime);
+
+    // Avoid wasting cloud S3 egress when an image is already known to exceed the 16 MB cap.
+    if (extIsImage && expectedSize > imageCap) {
+        const bool isSvg = (extMime == QStringLiteral("image/svg+xml"));
+        respond(RpcResponse::success(req.id, QJsonObject{
+                                                 {"objectId", objectId},
+                                                 {"size", expectedSize},
+                                                 {"sizeBytes", expectedSize},
+                                                 {"truncated", true},
+                                                 {"tooLarge", true},
+                                                 {"isImage", true},
+                                                 {"isBinary", !isSvg},
+                                                 {"mimeType", extMime},
+                                                 {"dataUri", QString()},
+                                                 {"content", QString()},
+                                             }));
+        return;
+    }
 
     QStringList args = {QStringLiteral("show")};
     args.append(baseKopiaArgs(cfg));
     args.append(objectId);
 
-    QProcess proc;
-    proc.setProgram(QString::fromLatin1(kKopiaBin));
-    proc.setArguments(args);
-    proc.start(QIODevice::ReadOnly);
-    if (!proc.waitForStarted(10000)) {
-        return RpcResponse::failure(req.id, rpc::kErrKopiaFailed,
-                                    QStringLiteral("Failed to start kopia show: ") + proc.errorString());
-    }
+    const QString jobId = QStringLiteral("preview-") + generateJobId();
+    auto *job = new ActiveJob;
+    job->jobId = jobId;
+    job->requestId = req.id;
+    job->kind = QStringLiteral("preview");
+    job->startedAt = QDateTime::currentDateTimeUtc();
+    auto *proc = new QProcess(this);
+    job->process = proc;
+    m_activeJobs.insert(jobId, job);
 
-    QByteArray data;
-    bool truncated = false;
-    QElapsedTimer timer;
-    timer.start();
+    struct PreviewState {
+        QString objectId;
+        QString extMime;
+        qint64 expectedSize = -1;
+        qint64 textCap = kMaxPreviewBytes;
+        qint64 imageCap = kMaxImagePreviewBytes;
+        qint64 currentCap = kMaxPreviewBytes;
+        bool likelyImage = false;
+        bool stoppedEarly = false;
+        bool truncated = false;
+        bool timedOut = false;
+        bool responded = false;
+        QByteArray data;
+        QByteArray errData;
+        QTimer *timeoutTimer = nullptr;
+        Responder respond;
+    };
 
-    while (proc.state() != QProcess::NotRunning || proc.bytesAvailable() > 0) {
-        if (proc.bytesAvailable() > 0) {
-            const qint64 needed = (maxBytes + 1) - data.size();
-            if (needed > 0)
-                data.append(proc.read(needed));
-            if (data.size() > maxBytes) {
-                data.truncate(static_cast<qsizetype>(maxBytes));
-                truncated = true;
-                proc.terminate();
-                if (!proc.waitForFinished(1000)) {
-                    proc.kill();
-                    proc.waitForFinished(1000);
+    auto state = std::make_shared<PreviewState>();
+    state->objectId = objectId;
+    state->extMime = extMime;
+    state->expectedSize = expectedSize;
+    state->textCap = textCap;
+    state->imageCap = imageCap;
+    state->likelyImage = extIsImage;
+    state->currentCap = extIsImage ? imageCap : textCap;
+    state->respond = std::move(respond);
+
+    auto stopProcess = [proc]() {
+        if (proc->state() != QProcess::NotRunning) {
+            proc->terminate();
+            QTimer::singleShot(1000, proc, [proc]() {
+                if (proc->state() != QProcess::NotRunning)
+                    proc->kill();
+            });
+        }
+    };
+
+    auto inspectAndCap = [state, stopProcess]() {
+        if (state->stoppedEarly)
+            return;
+        if (!state->likelyImage && state->data.size() >= 4) {
+            const QString magicImg = detectImageMimeFromMagic(state->data, false, state->extMime);
+            if (!magicImg.isEmpty()) {
+                state->likelyImage = true;
+                state->currentCap = state->imageCap;
+            }
+        }
+        // For confirmed non-image binaries (e.g. .mov, .zip, .pdf) stop early at 64 KB
+        // to avoid pulling unnecessary bytes from cloud S3 buckets.
+        if (!state->likelyImage && state->data.size() >= kNonImageBinaryStopBytes
+            && containsNulInSample(state->data)
+            && detectImageMimeFromMagic(state->data, false, state->extMime).isEmpty()) {
+            state->data.truncate(static_cast<qsizetype>(qMin(state->textCap, kNonImageBinaryStopBytes)));
+            state->truncated = true;
+            state->stoppedEarly = true;
+            stopProcess();
+            return;
+        }
+        if (state->data.size() > state->currentCap) {
+            state->data.truncate(static_cast<qsizetype>(state->currentCap));
+            state->truncated = true;
+            state->stoppedEarly = true;
+            stopProcess();
+        }
+    };
+
+    auto finalize = [this, job, proc, state](bool okExit, const QString &failMsg) {
+        if (state->responded)
+            return;
+        state->responded = true;
+        if (state->timeoutTimer) {
+            state->timeoutTimer->stop();
+            state->timeoutTimer->deleteLater();
+            state->timeoutTimer = nullptr;
+        }
+        m_activeJobs.remove(job->jobId);
+        const qint64 reqId = job->requestId;
+        const bool cancelled = job->cancelled;
+        delete job;
+        proc->deleteLater();
+
+        if (cancelled) {
+            state->respond(RpcResponse::failure(reqId, rpc::kErrCancelled, QStringLiteral("Preview cancelled.")));
+            return;
+        }
+        if (state->timedOut) {
+            state->respond(RpcResponse::failure(reqId, rpc::kErrKopiaFailed,
+                                                QStringLiteral("Preview timed out while reading object.")));
+            return;
+        }
+        if (!okExit && !state->stoppedEarly) {
+            state->respond(RpcResponse::failure(
+                reqId, rpc::kErrKopiaFailed,
+                failMsg.isEmpty() ? extractKopiaErrorText(state->errData, {},
+                                                          QStringLiteral("kopia show preview failed"))
+                                  : failMsg));
+            return;
+        }
+
+        const bool hasNul = containsNulInSample(state->data);
+        const QString magicImageMime = detectImageMimeFromMagic(state->data, true, state->extMime);
+        const bool isImage = !magicImageMime.isEmpty()
+                             || (state->truncated && isSupportedImageMime(state->extMime));
+        const QString mimeType = isImage
+                                     ? (!magicImageMime.isEmpty() ? magicImageMime : state->extMime)
+                                     : detectNonImageMimeFromMagic(state->data, state->extMime, hasNul);
+        const bool isBinary = (mimeType == QStringLiteral("image/svg+xml"))
+                                  ? false
+                                  : (hasNul || isImage || mimeType == QStringLiteral("application/pdf")
+                                     || mimeType == QStringLiteral("application/zip")
+                                     || mimeType == QStringLiteral("application/x-executable")
+                                     || mimeType.startsWith(QStringLiteral("video/"))
+                                     || mimeType.startsWith(QStringLiteral("audio/")));
+        const bool tooLarge = isImage && state->truncated;
+        const qint64 actualSize = (state->expectedSize >= 0 && state->truncated)
+                                      ? state->expectedSize
+                                      : static_cast<qint64>(state->data.size());
+
+        QString dataUri;
+        QString content;
+        QString base64Str;
+
+        if (isImage && !tooLarge) {
+            base64Str = QString::fromLatin1(state->data.toBase64());
+            dataUri = QStringLiteral("data:%1;base64,%2").arg(mimeType, base64Str);
+        } else if (!isImage && !isBinary) {
+            const QByteArray textBytes = state->truncated ? trimIncompleteUtf8Tail(state->data) : state->data;
+            content = QString::fromUtf8(textBytes);
+        }
+
+        QJsonObject resObj{
+            {"objectId", state->objectId},
+            {"size", actualSize},
+            {"sizeBytes", static_cast<qint64>(state->data.size())},
+            {"truncated", state->truncated},
+            {"tooLarge", tooLarge},
+            {"isImage", isImage},
+            {"isBinary", isBinary},
+            {"mimeType", mimeType},
+            {"dataUri", dataUri},
+            {"content", content},
+        };
+        // Include raw base64 for small payloads (<= 512 KB) to preserve backwards compatibility
+        // without duplicating multi-MB image dataUri payloads over stdout JSON.
+        if (!tooLarge && state->data.size() <= kMaxPreviewBytes) {
+            resObj.insert(QStringLiteral("base64"),
+                          base64Str.isEmpty() ? QString::fromLatin1(state->data.toBase64()) : base64Str);
+        }
+
+        state->respond(RpcResponse::success(reqId, resObj));
+    };
+
+    state->timeoutTimer = new QTimer(proc);
+    state->timeoutTimer->setSingleShot(true);
+    connect(state->timeoutTimer, &QTimer::timeout, proc, [state, stopProcess, finalize]() {
+        state->timedOut = true;
+        stopProcess();
+        finalize(false, QStringLiteral("Preview timed out while reading object."));
+    });
+    state->timeoutTimer->start(60000);
+
+    connect(proc, &QProcess::readyReadStandardOutput, this, [proc, state, inspectAndCap]() {
+        if (state->stoppedEarly) {
+            proc->readAllStandardOutput();
+            return;
+        }
+        const qint64 maxAllowed = qMax(state->textCap, state->imageCap) + 1;
+        const qint64 needed = maxAllowed - state->data.size();
+        if (needed > 0)
+            state->data.append(proc->read(needed));
+        inspectAndCap();
+    });
+
+    connect(proc, &QProcess::readyReadStandardError, this, [proc, state]() {
+        if (state->errData.size() < 16384)
+            state->errData.append(proc->readAllStandardError());
+        else
+            proc->readAllStandardError();
+    });
+
+    connect(proc, &QProcess::finished, this,
+            [proc, state, inspectAndCap, finalize](int exitCode, QProcess::ExitStatus exitStatus) {
+                if (!state->stoppedEarly) {
+                    const QByteArray rem = proc->readAllStandardOutput();
+                    if (!rem.isEmpty()) {
+                        state->data.append(rem);
+                        inspectAndCap();
+                    }
                 }
-                break;
-            }
-        } else {
-            if (timer.elapsed() > 30000) {
-                proc.kill();
-                proc.waitForFinished(1000);
-                return RpcResponse::failure(req.id, rpc::kErrKopiaFailed, QStringLiteral("Preview timed out."));
-            }
-            proc.waitForReadyRead(200);
-        }
-    }
+                if (state->errData.size() < 16384)
+                    state->errData.append(proc->readAllStandardError());
 
-    if (!truncated) {
-        data.append(proc.readAllStandardOutput());
-        if (data.size() > maxBytes) {
-            data.truncate(static_cast<qsizetype>(maxBytes));
-            truncated = true;
-        }
-        if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-            return RpcResponse::failure(req.id, rpc::kErrKopiaFailed,
-                                        extractKopiaErrorText(proc.readAllStandardError(), {},
-                                                              QStringLiteral("kopia show preview failed")));
-        }
-    }
+                const bool ok = (exitStatus == QProcess::NormalExit && exitCode == 0);
+                finalize(ok, {});
+            });
 
-    // Heuristic binary check on up to first 8KB.
-    bool isBinary = false;
-    const qsizetype sampleLen = qMin<qsizetype>(data.size(), 8192);
-    for (qsizetype i = 0; i < sampleLen; ++i) {
-        if (data.at(i) == '\0') {
-            isBinary = true;
-            break;
+    connect(proc, &QProcess::errorOccurred, this, [proc, state, finalize](QProcess::ProcessError) {
+        if (proc->state() == QProcess::NotRunning && !state->stoppedEarly) {
+            finalize(false, QStringLiteral("Failed to start kopia show: ") + proc->errorString());
         }
-    }
+    });
 
-    return RpcResponse::success(req.id, QJsonObject{
-                                            {"objectId", objectId},
-                                            {"sizeBytes", static_cast<qint64>(data.size())},
-                                            {"truncated", truncated},
-                                            {"isBinary", isBinary},
-                                            {"content", isBinary ? QString() : QString::fromUtf8(data)},
-                                            {"base64", QString::fromLatin1(data.toBase64())},
-                                        });
+    proc->setProgram(QString::fromLatin1(kKopiaBin));
+    proc->setArguments(args);
+    proc->start(QIODevice::ReadOnly);
 }
 
 RpcResponse HelperServer::handleContentStats(const RpcRequest &req) {
